@@ -2,6 +2,8 @@
 
 import argparse
 import json
+import os
+import sys
 import time
 from pathlib import Path
 
@@ -35,6 +37,19 @@ def stream_texts():
         ds = load_dataset("HuggingFaceFW/fineweb", "sample-10BT", split="train", streaming=True)
         name = "HuggingFaceFW/fineweb:sample-10BT"
     return name, (row["text"] for row in ds)
+
+
+def run(main):
+    """Run a script's main(), then exit without interpreter teardown.
+
+    Abandoning the HF parquet stream mid-file (we only need the first N docs) leaves a pyarrow
+    read task retrying a closed file; Arrow's thread pool then blocks process exit for many
+    minutes (apache/arrow#45214, datasets only guards pyarrow<=24). Close/gc didn't help.
+    """
+    main()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)
 
 
 def main():
@@ -92,4 +107,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    run(main)

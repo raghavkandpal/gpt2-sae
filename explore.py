@@ -8,6 +8,7 @@ from pathlib import Path
 import torch
 from transformers import GPT2LMHeadModel, GPT2Model, GPT2TokenizerFast
 
+from cache import run
 from sae import TopKSAE
 from train import DATA, FIRE_EPS, LAYER, fresh_contexts
 
@@ -160,4 +161,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    run(main)

@@ -12,7 +12,7 @@ import torch
 import torch.nn.functional as F
 from transformers import GPT2LMHeadModel, GPT2TokenizerFast
 
-from cache import CTX, pack, stream_texts
+from cache import CTX, pack, run, stream_texts
 from sae import TopKSAE
 
 DATA = Path("data")
@@ -181,7 +181,7 @@ def main():
     p.add_argument("--ckpt-every", type=int, default=1000)
     p.add_argument("--eval-only", action="store_true")
     p.add_argument("--eval-contexts", type=int, default=256)
-    p.add_argument("--out", default="checkpoints/sae.pt")
+    p.add_argument("--out", default="checkpoints/sae.pt", help="checkpoint FILE path (not a directory)")
     p.add_argument("--seed", type=int, default=0)
     a = p.parse_args()
     torch.manual_seed(a.seed)
@@ -263,4 +263,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    run(main)
