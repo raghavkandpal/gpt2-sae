@@ -140,3 +140,39 @@ Power-law fits over the three points (max fit error in brackets):
 - The slope flattens between pairs: -0.25 from 3,072 to 6,144, -0.20 from 6,144 to 12,288. A fixed 20M-token budget undertrains larger dictionaries more, and the paper's exponent is measured at convergence, so the true L(N) slope here is probably steeper than -0.22.
 - The share of latents that never fire on 8,001 held-out tokens grows fast with n (0.07% → 1.0% → 7.2%): bigger dictionaries spend more latents on rare features.
 - Training time grows much less than the encoder FLOPs (4x the latents, 1.5x the time), so the step time isn't dominated by the matmuls.
+
+# Where a training step's time goes (`profile_step.py`)
+
+Batch 4096, MPS, synchronized after each phase, median of 22 steps, AuxK active.
+
+| Phase | 12,288 latents | 3,072 latents |
+|---|---|---|
+| Load batch: 4096 random rows from the 15.4 GB memmap (as train.py) | ~380 ms (mostly uncached) | not measured cold* |
+| Load batch: one contiguous block of 4096 rows | 18 ms | 5 ms |
+| Encode + top-k + decode + MSE | 216 ms | 61 ms |
+| AuxK (top-512 + decode) | 139 ms | 38 ms |
+| Backward | 329 ms | 85 ms |
+| Projection + Adam + decoder normalization | 38 ms | 12 ms |
+| GPU total | ~730 ms | ~200 ms |
+| Real step in train.py | 704 ms | 453 ms |
+
+\* The second run read the same rows, so they came from the OS page cache (15 ms).
+
+Single operations at 12,288 latents:
+
+| Op | ms |
+|---|---|
+| Encoder matmul (77 GFLOP, about 1.5 TFLOPS, ~58% of the M1's fp32 peak) | 51.5 |
+| `topk` k=32 over 12,288 | 63.9 |
+| `topk` k=512 (AuxK) | 63.9 |
+| Dense decode `z @ W_dec.T` | 57.1 |
+| Zeros + scatter to build dense z | 10.4 |
+| Naive sparse decode in PyTorch (gather 32 columns per token) | 131.4 |
+
+- **At 12,288 latents the GPU is the bottleneck.** Its ~730 ms matches the 704 ms real step. Loading the next batch (~380 ms) runs on the CPU while the GPU is still busy, so it's hidden. This corrects the earlier guess, made from the scaling runs' timings, that the matmuls weren't the bottleneck.
+- **At 3,072 latents loading is the bottleneck.** The GPU needs ~200 ms but the step takes 453 ms, about the cost of 4096 random reads from a file larger than free RAM. So small dictionaries barely train faster than big ones.
+- **`topk` costs more than the encoder matmul** and runs twice per step (k=32 and AuxK's k=512): about 128 ms, 18% of the step.
+- **About 8 dense matmuls of ~55 ms each** (encoder and decoder forward, AuxK decode, and the backward ones) make up roughly 60% of the step. Most of them multiply by a z that is 99.7% zeros.
+- **Sparse decoding needs a real kernel.** Doing it with PyTorch gathers (131 ms) is slower than the dense matmul (57 ms), because it materializes a 400 MB gathered tensor.
+
+**What this means for v2:** a fast top-k (or the fused encoder + top-k) and sparse decode/backward kernels could plausibly halve the GPU time, from ~730 to ~350 ms. That is closer to 2x than the 5x first estimated, because the encoder matmul, top-k and elementwise work remain. Once the GPU is faster, random-row loading (~380 ms) becomes the bottleneck, so the data loader also needs a shuffle buffer: read large contiguous chunks into RAM and shuffle within them.

@@ -68,5 +68,5 @@ Multiple layers, web UI, automated feature labeling with an LLM.
 
 ## v2 candidates
 
-- Fused TopK encoder (matmul + ReLU + top-k) as a custom Metal kernel via MLX `mx.fast.metal_kernel`, benchmarked against the PyTorch MPS and plain MLX versions, with a roofline-style memory-bandwidth analysis.
+- Faster training with custom Metal kernels, guided by the profile in RESULTS.md (`profile_step.py`): a fast top-k (or fused encoder matmul + top-k), sparse decoder forward/backward and sparse dW_enc kernels via `torch.mps.compile_shader`, each checked against the dense version. Also a shuffle-buffer data loader, since random-row loading becomes the bottleneck once the GPU is faster. Benchmark against PyTorch MPS and plain MLX, with a roofline analysis.
 - SASA, Subspace-Aware SAEs (arXiv:2606.06333; notes in `docs/research/sasa.md`): group decoder subspaces with top-s group gating. Its gains are mixed in the controlled v2 comparison, and the released configs disable the nuclear-norm term. Its signed group codes would need changes to `explore.py`.
