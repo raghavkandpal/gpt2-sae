@@ -20,6 +20,6 @@ Rules:
 - Tests in `tests/`, small, no network. Never loosen a test to get green.
 - No new dependency without the main session asking the user.
 
-Before you commit: `uv run pytest` and `uv run ruff check .` pass and the smoke run works. Commit each working piece as its own logical commit on the current branch, ending the message with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+Before you commit: `uv run pytest` and `uv run ruff check .` pass and the smoke run works. Commit each working piece as its own logical commit on the current branch, ending the message with the `Co-Authored-By` trailer for the model you run on (from your attribution reminder).
 
 Report: commits, files, tests added, smoke-run numbers (metrics, steps/s, projected full-run time), deviations from the paper, and anything unverified.
