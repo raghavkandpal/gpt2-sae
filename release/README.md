@@ -9,9 +9,9 @@ datasets:
   - Skylion007/openwebtext
 ---
 
-# TopK sparse autoencoder for GPT-2 small, layer 6
+# TopK and Matryoshka sparse autoencoders for GPT-2 small, layer 6
 
-A small-scale reproduction of the TopK SAE recipe from Gao et al. 2024, [*Scaling and Evaluating Sparse Autoencoders*](https://arxiv.org/abs/2406.04093), trained in about an hour on an Apple M1 laptop (16 GB). Code, tests and the full write-up are at [github.com/raghavkandpal/gpt2-sae](https://github.com/raghavkandpal/gpt2-sae).
+A small-scale reproduction of the TopK SAE recipe from Gao et al. 2024, [*Scaling and Evaluating Sparse Autoencoders*](https://arxiv.org/abs/2406.04093), trained in about an hour on an Apple M1 laptop (16 GB), plus a Matryoshka variant ([Bussmann et al. 2025](https://arxiv.org/abs/2503.17547)) trained on the same data. Code, tests and the full write-up are at [github.com/raghavkandpal/gpt2-sae](https://github.com/raghavkandpal/gpt2-sae).
 
 ## Files
 
@@ -21,6 +21,7 @@ A small-scale reproduction of the TopK SAE recipe from Gao et al. 2024, [*Scalin
 | `topk/config.json` | d_model 768, d_sae 12288, k 32, hook point, normalization, tokens trained |
 | `topk/train_log.jsonl` | Loss, NMSE (raw and paper-style), L0 and dead fraction every 50 steps (rebuilt from the console log, so values are rounded to 4 significant figures) |
 | `topk/features.html` | Top 20 activating contexts for 300 features spread across the frequency ranking |
+| `matryoshka/` | The same four files for the Matryoshka SAE; `config.json` has `groups: [384, 1152, 2688, 5760, 12288]` |
 
 ## Model
 
@@ -40,6 +41,7 @@ from sae import TopKSAE  # sae.py from the GitHub repo
 sae = TopKSAE(d_model=768, d_sae=12288, k=32)
 sae.load_state_dict(load_file(hf_hub_download("REPO_ID", "topk/sae.safetensors")), strict=False)  # since_fired is training-only
 
+# Matryoshka: TopKSAE(768, 12288, 32, groups=[384, 1152, 2688, 5760, 12288]) and "matryoshka/sae.safetensors"
 # h: GPT-2 hidden_states[6], shape (..., 768), positions 1+
 x_hat, z = sae(h)
 ```
@@ -56,7 +58,21 @@ x_hat, z = sae(h)
 
 The paper's numbers are for layer 8, 64-token contexts and about 500x more tokens, so the comparison is loose.
 
-## Example features
+## Matryoshka variant
+
+The loss is the mean of the reconstruction errors using only the first 384, 1152, 2688, 5760 and all 12288 latents, so early latents must reconstruct on their own. Same data, settings and lr; 78 min of training.
+
+| Held-out | Flat (`topk/`) | Matryoshka (`matryoshka/`) |
+|---|---|---|
+| Variance explained, first 384 latents only | none | 0.570 |
+| Variance explained, first 2688 | 0.203 | 0.772 |
+| Variance explained, all 12288 | 0.865 | 0.840 |
+| CE increase when spliced in | 0.120 | 0.154 |
+| Dead (1M window) | 0.016% | 0.024% |
+
+Deviations from Bussmann et al.: per-token TopK instead of BatchTopK, and the mean over prefixes (as in the official trainer) rather than the paper's sum. Feature absorption was not measured.
+
+## Example features (flat SAE)
 
 | Feature | Name | Top activations |
 |---|---|---|
@@ -87,5 +103,14 @@ The paper's numbers are for layer 8, 64-token contexts and about 500x more token
   author  = {Gao, Leo and Dupr{\'e} la Tour, Tom and Tillman, Henk and Goh, Gabriel and Troll, Rajan and Radford, Alec and Sutskever, Ilya and Leike, Jan and Wu, Jeffrey},
   journal = {arXiv preprint arXiv:2406.04093},
   year    = {2024}
+}
+```
+
+```bibtex
+@article{bussmann2025matryoshka,
+  title   = {Learning Multi-Level Features with Matryoshka Sparse Autoencoders},
+  author  = {Bussmann, Bart and Nabeshima, Noa and Karvonen, Adam and Nanda, Neel},
+  journal = {arXiv preprint arXiv:2503.17547},
+  year    = {2025}
 }
 ```

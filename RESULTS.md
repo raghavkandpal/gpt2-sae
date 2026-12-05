@@ -63,3 +63,26 @@ Training ran at 1.42 steps/s, slower than the 2.19 steps/s measured earlier, wit
 
 - NMSE was still falling slowly at the end (0.140 at step 3350, 0.135 at the end); more tokens would help.
 - The AuxK term in the training log oscillates between 0 and ~1; it is normalized, so this reflects whether any latent was dead in that batch, not instability.
+
+# Milestone 7: Matryoshka TopK SAE (checkpoints/matryoshka.pt)
+
+Same data and settings as the 4e-4 flat run (d_sae 12288, k 32, batch 4096, 4878 steps, lr 4e-4), plus `--groups 384,1152,2688,5760,12288`: the loss is the mean of the reconstruction MSEs using only the first 384, 1152, 2688, 5760 and 12288 latents. Training took 4661 s (78 min) at 1.04 steps/s, 36% slower than flat. Log: `logs/matryoshka.log`, `checkpoints/matryoshka.jsonl`.
+
+| Metric (held-out) | Flat TopK | Matryoshka TopK |
+|---|---|---|
+| Variance explained, raw (full dictionary) | **0.865** | 0.840 |
+| Variance explained, paper-style | **0.867** | 0.843 |
+| Raw NMSE using only the first 384 latents | 1.025 | **0.430** |
+| … first 1152 | 0.940 | **0.294** |
+| … first 2688 | 0.797 | **0.228** |
+| … first 5760 | 0.494 | **0.187** |
+| … all 12288 | **0.135** | 0.160 |
+| Dead (1M-token window) | 0.016% | 0.024% |
+| Never fired on 8,001 held-out tokens | **7.2%** | 29.5% |
+| CE spliced / increase | **3.576 / 0.120** | 3.610 / 0.154 |
+| CE increase as a share of zero-ablation | **1.4%** | 1.8% |
+
+- **The nesting works.** The first 384 Matryoshka latents alone explain 57% of the variance; the first 384 flat latents explain nothing (NMSE above 1, worse than predicting the mean), because a flat SAE's latent order is arbitrary.
+- **The cost at full size is small but real:** 2.5 points of variance explained and 0.034 nats of CE, in line with the paper's report of slightly worse reconstruction (70% vs 72% on Gemma-2-2B).
+- **More latents are rare.** 29.5% never fired on the held-out sample vs 7.2% for flat, while the 1M-token dead fraction stays tiny (0.024%). The large later groups seem to hold rarer, more specific features, which 8,001 tokens don't reach.
+- Deviations from Bussmann et al. 2025: per-token TopK instead of BatchTopK, the mean over prefixes instead of the sum (as the official trainer does), and fixed prefixes. Absorption was not measured (the metric isn't validated below 1B parameters).

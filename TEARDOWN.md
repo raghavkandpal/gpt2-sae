@@ -41,7 +41,24 @@ Paper numbers are read off log-scale figures and are good to about 10%.
 
 ## Matryoshka SAE (milestone 7)
 
-*Pending: same data and settings, with the loss summed over nested prefixes of the dictionary (Bussmann et al. 2025, arXiv:2503.17547). Comparison with the flat SAE goes here.*
+A follow-up from Bussmann et al. 2025 (arXiv:2503.17547): same data, settings and learning rate, but the loss is the mean of the reconstruction errors using only the first 384, 1152, 2688, 5760 and all 12288 latents. Early latents must then reconstruct on their own, which pushes general features to the front and specific ones to the back.
+
+| Held-out | Flat | Matryoshka |
+|---|---|---|
+| Variance explained, first 384 latents only | none (NMSE 1.025) | **0.570** |
+| Variance explained, first 2688 | 0.203 | **0.772** |
+| Variance explained, all 12288 | **0.865** | 0.840 |
+| CE increase when spliced in | **0.120** | 0.154 |
+| Dead (1M window) / never fired on held-out | 0.016% / 7.2% | 0.024% / 29.5% |
+| Training time | 57 min | 78 min |
+
+**What matched the paper:** the nesting works as described: 3% of the dictionary recovers 57% of the variance, where the flat SAE's latent order carries no meaning. Full-size reconstruction is slightly worse (paper: 70% vs 72% on Gemma-2-2B; ours: 84.0% vs 86.5%), and training is slower (paper: about +50%; ours: +36%).
+
+**What we couldn't test:** the paper's main claim, less feature absorption, rests on the first-letter absorption metric, which SAEBench doesn't recommend below 1B parameters or 16k latents. We didn't run it, so whether Matryoshka fixes the Seattle/"Washington" kind of splitting here is open.
+
+**New in our run:** 29.5% of Matryoshka latents never fired on 8,001 held-out tokens (flat: 7.2%), while almost none are dead over 1M training tokens. The dictionary has become more skewed toward rare latents.
+
+**Deviations from Bussmann et al.:** per-token TopK instead of BatchTopK, the mean over prefixes instead of the paper's sum (the official trainer uses the mean), and 20M tokens instead of 500M.
 
 ## Engineering notes
 
