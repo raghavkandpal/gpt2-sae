@@ -117,3 +117,53 @@ def test_load_old_checkpoint_without_since_fired(tmp_path):
     m2 = TopKSAE.load(tmp_path / "old.pt", "cpu")
     assert m2.since_fired.isnan().all()
     assert torch.equal(m(x)[0], m2(x)[0])
+
+
+def test_groups_validation():
+    import pytest
+
+    for bad in ([], [N - 1], [32, 16, N], [16, 16, N], [0, N], [16, N + 1]):
+        with pytest.raises(ValueError):
+            TopKSAE(D, N, K, groups=bad)
+    assert TopKSAE(D, N, K, groups=[8, 24, N]).config["groups"] == [8, 24, N]
+
+
+def test_prefix_decode_matches_naive_slicing():
+    m, x = make()
+    z = m.encode(x)
+    ends = [8, 24, N]
+    for hi, got in zip(ends, m.prefix_decode(z, ends)):
+        zz = torch.zeros_like(z)
+        zz[:, :hi] = z[:, :hi]
+        assert torch.allclose(got, m.decode(zz), atol=1e-5)
+
+
+def test_single_group_equals_flat_decode():
+    m, x = make()
+    z = m.encode(x)
+    (only,) = m.prefix_decode(z, [N])
+    assert torch.equal(only, m.decode(z))
+    assert torch.equal(m.matryoshka_loss(x)[0], torch.nn.functional.mse_loss(m._norm(m(x)[0]), m._norm(x)))
+
+
+def test_matryoshka_loss_is_mean_over_prefixes():
+    m, x = make()
+    m2 = TopKSAE(D, N, K, groups=[8, 24, N])
+    m2.load_state_dict(m.state_dict())
+    loss, recons, _, _ = m2.matryoshka_loss(x)
+    zz = m2.encode(x)
+    want = sum(
+        torch.nn.functional.mse_loss(m2._norm(r), m2._norm(x)) for r in m2.prefix_decode(zz)
+    ) / 3
+    assert torch.allclose(loss, want, atol=1e-6) and len(recons) == 3
+
+
+def test_groups_roundtrip_and_old_checkpoint_loads_flat(tmp_path):
+    m = TopKSAE(D, N, K, groups=[8, 24, N])
+    m.save(tmp_path / "a.pt")
+    assert TopKSAE.load(tmp_path / "a.pt").config["groups"] == [8, 24, N]
+    ck = torch.load(tmp_path / "a.pt")
+    del ck["config"]["groups"]
+    torch.save(ck, tmp_path / "old.pt")
+    old = TopKSAE.load(tmp_path / "old.pt")
+    assert old.config.get("groups") is None

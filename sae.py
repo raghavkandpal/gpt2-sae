@@ -6,9 +6,15 @@ from torch import nn
 
 
 class TopKSAE(nn.Module):
-    def __init__(self, d_model: int, d_sae: int, k: int):
+    def __init__(self, d_model: int, d_sae: int, k: int, groups=None):
         super().__init__()
-        self.config = {"d_model": d_model, "d_sae": d_sae, "k": k}
+        if groups is not None:  # Matryoshka: cumulative prefix ends, last == d_sae
+            groups = [int(g) for g in groups]
+            if not groups or groups[-1] != d_sae or groups[0] <= 0 or any(
+                a >= b for a, b in zip(groups, groups[1:])
+            ):
+                raise ValueError(f"groups must be strictly increasing, positive, end at {d_sae}: {groups}")
+        self.config = {"d_model": d_model, "d_sae": d_sae, "k": k, "groups": groups}
         self.k = k
         enc = nn.Linear(d_model, d_sae)  # torch-default init, as in the official code
         self.W_enc = nn.Parameter(enc.weight.data.clone())  # (d_sae, d_model)
@@ -51,6 +57,27 @@ class TopKSAE(nn.Module):
 
     def decode(self, z):
         return (z @ self.W_dec.T + self.b_pre) * self.scale + self.mean
+
+    def prefix_decode(self, z, ends=None):
+        """Raw-space reconstructions from latents [0, end) for each end: one matmul per chunk,
+        accumulated, so the total cost is one full decode. Default ends: groups, else full."""
+        ends = ends or self.config["groups"] or [self.config["d_sae"]]
+        acc, lo, out = self.b_pre, 0, []
+        for hi in ends:
+            acc = acc + z[:, lo:hi] @ self.W_dec[:, lo:hi].T
+            out.append(acc * self.scale + self.mean)
+            lo = hi
+        return out
+
+    def matryoshka_loss(self, x):
+        """Mean over prefixes of normalized-space MSE (== flat MSE when there is one group).
+        Returns (loss, prefix recons [last is the full x_hat], z, pre)."""
+        pre = self._pre(self._norm(x))
+        z = self._topk_relu(pre)
+        recons = self.prefix_decode(z)
+        xn = self._norm(x)
+        loss = sum(F.mse_loss(self._norm(r), xn) for r in recons) / len(recons)
+        return loss, recons, z, pre
 
     def _topk_relu(self, pre):
         top = pre.topk(self.k, dim=-1)
