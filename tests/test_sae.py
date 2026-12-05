@@ -10,7 +10,6 @@ def make():
     m = TopKSAE(D, N, K)
     x = torch.randn(32, D) * 3 + 1
     m.set_normalization(x)
-    m.init_b_pre(x)
     return m, x
 
 
@@ -30,7 +29,7 @@ def test_exactly_k_nonzeros_when_preacts_positive():
     assert ((z != 0).sum(-1) == K).all()
 
 
-def test_decoder_unit_norm_after_step_with_projection():
+def test_projected_grad_is_orthogonal_and_columns_unit_norm_after_normalize():
     m, x = make()
     opt = torch.optim.Adam(m.parameters(), lr=1e-2)
     x_hat, _ = m(x)
@@ -51,17 +50,45 @@ def test_save_load_roundtrip(tmp_path):
         assert torch.equal(a, b)
 
 
+def test_forward_matches_formula():
+    m, x = make()
+    with torch.no_grad():
+        m.b_pre.copy_(torch.randn(D))
+        m.b_enc.copy_(torch.randn(N))
+    pre = ((x - m.mean) / m.scale - m.b_pre) @ m.W_enc.T + m.b_enc
+    v, i = pre.topk(K, -1)
+    z = torch.zeros_like(pre).scatter(-1, i, v.relu())
+    ref = (z @ m.W_dec.T + m.b_pre) * m.scale + m.mean
+    assert m.scale != 1 and m.mean.abs().sum() > 0
+    x_hat, z2 = m(x)
+    assert torch.allclose(x_hat, ref, atol=1e-5) and torch.equal(z2, z)
+
+
+def _aux(m, x, dead, k_aux):
+    x_hat, _, pre = m.forward_pre(x)
+    return m.auxk_loss(x, x_hat, pre, dead, k_aux)
+
+
 def test_auxk_zero_when_nothing_dead():
     m, x = make()
-    assert m.auxk_loss(x, torch.zeros(N, dtype=torch.bool)).item() == 0.0
+    assert _aux(m, x, torch.zeros(N, dtype=torch.bool), 512).item() == 0.0
 
 
-def test_auxk_positive_and_trains_dead_latents():
+def test_auxk_matches_reference_when_k_aux_exceeds_n_dead():
     m, x = make()
     dead = torch.zeros(N, dtype=torch.bool)
     dead[:8] = True
-    loss = m.auxk_loss(x, dead, k_aux=4)
-    assert loss.item() > 0
+    xn = (x - m.mean) / m.scale
+    pre = (xn - m.b_pre) @ m.W_enc.T + m.b_enc
+    v, i = pre.topk(K, -1)
+    z = torch.zeros_like(pre).scatter(-1, i, v.relu())
+    e = (xn - (z @ m.W_dec.T + m.b_pre)).detach()
+    z_aux = torch.zeros_like(pre)
+    z_aux[:, :8] = pre[:, :8].relu()  # k_aux=16 > 8 dead: all dead latents are used
+    e_hat = z_aux @ m.W_dec.T
+    ref = ((e_hat - e) ** 2).mean() / ((e - e.mean(0)) ** 2).mean()
+    loss = _aux(m, x, dead, 16)
+    assert torch.allclose(loss, ref, atol=1e-6) and loss.item() > 0
     loss.backward()
     assert m.W_dec.grad[:, :8].abs().sum() > 0
     assert m.W_dec.grad[:, 8:].abs().sum() == 0

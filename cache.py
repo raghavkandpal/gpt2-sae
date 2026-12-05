@@ -30,7 +30,7 @@ def stream_texts():
         ds = load_dataset("Skylion007/openwebtext", split="train", streaming=True)
         name = "Skylion007/openwebtext"
         next(iter(ds))
-    except Exception as e:
+    except (RuntimeError, OSError, ValueError) as e:  # script-loader refusal, network, auth
         print(f"openwebtext failed ({e!r}); falling back to fineweb sample-10BT")
         ds = load_dataset("HuggingFaceFW/fineweb", "sample-10BT", split="train", streaming=True)
         name = "HuggingFaceFW/fineweb:sample-10BT"

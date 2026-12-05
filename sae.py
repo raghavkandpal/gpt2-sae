@@ -22,13 +22,14 @@ class TopKSAE(nn.Module):
     # --- normalization (dataset-level, not per token: see PAPER_NOTES 7.6b) ---
     @torch.no_grad()
     def set_normalization(self, sample: torch.Tensor):
-        """mean and scalar scale so that E||x - mean||^2 = 1 on the sample."""
+        """Mean and scalar scale so that E||x - mean||^2 = 1 on the sample, then b_pre from it."""
         self.mean.copy_(sample.mean(0))
         self.scale.copy_((sample - self.mean).pow(2).sum(-1).mean().sqrt())
+        self.init_b_pre(sample)
 
     @torch.no_grad()
     def init_b_pre(self, sample: torch.Tensor, iters: int = 50):
-        """Geometric median (Weiszfeld) of the normalized sample. Call after set_normalization."""
+        """Geometric median (Weiszfeld) of the normalized sample (called by set_normalization)."""
         xn = self._norm(sample)
         m = xn.mean(0)
         for _ in range(iters):
@@ -44,16 +45,24 @@ class TopKSAE(nn.Module):
         return (xn - self.b_pre) @ self.W_enc.T + self.b_enc
 
     def encode(self, x):
-        pre = self._pre(self._norm(x))
-        top = pre.topk(self.k, dim=-1)
-        return torch.zeros_like(pre).scatter(-1, top.indices, top.values.relu())
+        return self._topk_relu(self._pre(self._norm(x)))
 
     def decode(self, z):
         return (z @ self.W_dec.T + self.b_pre) * self.scale + self.mean
 
+    def _topk_relu(self, pre):
+        top = pre.topk(self.k, dim=-1)
+        return torch.zeros_like(pre).scatter(-1, top.indices, top.values.relu())
+
+    def forward_pre(self, x):
+        """forward plus the pre-activations, for auxk_loss (avoids a second encoder pass)."""
+        pre = self._pre(self._norm(x))
+        z = self._topk_relu(pre)
+        return self.decode(z), z, pre
+
     def forward(self, x):
-        z = self.encode(x)
-        return self.decode(z), z
+        x_hat, z, _ = self.forward_pre(x)
+        return x_hat, z
 
     # --- training helpers ---
     @torch.no_grad()
@@ -66,26 +75,22 @@ class TopKSAE(nn.Module):
         g = self.W_dec.grad
         g.sub_((g * self.W_dec).sum(0, keepdim=True) * self.W_dec)
 
-    def auxk_loss(self, x, dead_mask, k_aux: int = 512):
+    def auxk_loss(self, x, x_hat, pre, dead_mask, k_aux: int = 512):
         """AuxK: dead latents reconstruct the main residual. Zero if nothing is dead.
 
-        Residual is detached and the MSE is divided by the MSE of predicting the batch-mean residual.
+        x_hat, pre come from forward_pre(x). The residual is detached and the MSE is divided by
+        the MSE of predicting the batch-mean residual.
         """
         n_dead = int(dead_mask.sum())
         if n_dead == 0:
             return x.new_zeros(())
-        xn = self._norm(x)
-        pre = self._pre(xn)
-        top = pre.topk(self.k, dim=-1)
-        z = torch.zeros_like(pre).scatter(-1, top.indices, top.values.relu())
-        e = (xn - (z @ self.W_dec.T + self.b_pre)).detach()
-        masked = pre.masked_fill(~dead_mask, float("-inf"))
-        a = masked.topk(min(k_aux, n_dead), dim=-1)
+        e = (self._norm(x) - self._norm(x_hat)).detach()
+        a = pre.masked_fill(~dead_mask, float("-inf")).topk(min(k_aux, n_dead), dim=-1)
         z_aux = torch.zeros_like(pre).scatter(-1, a.indices, a.values.relu())
+        # Paper: e_hat = W_dec z_aux. Official code adds b_pre, which also sends AuxK grad to b_pre.
         e_hat = z_aux @ self.W_dec.T
         denom = F.mse_loss(e, e.mean(0, keepdim=True).expand_as(e))
-        loss = F.mse_loss(e_hat, e) / denom
-        return torch.nan_to_num(loss, nan=0.0)
+        return torch.nan_to_num(F.mse_loss(e_hat, e) / denom, nan=0.0)
 
     # --- io ---
     def save(self, path):
