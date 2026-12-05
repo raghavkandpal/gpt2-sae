@@ -1,5 +1,7 @@
 """TopK sparse autoencoder (Gao et al. 2024). Takes raw activations; normalization is in buffers."""
 
+from itertools import pairwise
+
 import torch
 import torch.nn.functional as F
 from torch import nn
@@ -10,10 +12,15 @@ class TopKSAE(nn.Module):
         super().__init__()
         if groups is not None:  # Matryoshka: cumulative prefix ends, last == d_sae
             groups = [int(g) for g in groups]
-            if not groups or groups[-1] != d_sae or groups[0] <= 0 or any(
-                a >= b for a, b in zip(groups, groups[1:])
+            if (
+                not groups
+                or groups[-1] != d_sae
+                or groups[0] <= 0
+                or any(a >= b for a, b in pairwise(groups))
             ):
-                raise ValueError(f"groups must be strictly increasing, positive, end at {d_sae}: {groups}")
+                raise ValueError(
+                    f"groups must be strictly increasing, positive, end at {d_sae}: {groups}"
+                )
         self.config = {"d_model": d_model, "d_sae": d_sae, "k": k, "groups": groups}
         self.k = k
         enc = nn.Linear(d_model, d_sae)  # torch-default init, as in the official code

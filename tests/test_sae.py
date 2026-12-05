@@ -143,7 +143,9 @@ def test_single_group_equals_flat_decode():
     z = m.encode(x)
     (only,) = m.prefix_decode(z, [N])
     assert torch.equal(only, m.decode(z))
-    assert torch.equal(m.matryoshka_loss(x)[0], torch.nn.functional.mse_loss(m._norm(m(x)[0]), m._norm(x)))
+    assert torch.equal(
+        m.matryoshka_loss(x)[0], torch.nn.functional.mse_loss(m._norm(m(x)[0]), m._norm(x))
+    )
 
 
 def test_matryoshka_loss_is_mean_over_prefixes():
@@ -152,9 +154,10 @@ def test_matryoshka_loss_is_mean_over_prefixes():
     m2.load_state_dict(m.state_dict())
     loss, recons, _, _ = m2.matryoshka_loss(x)
     zz = m2.encode(x)
-    want = sum(
-        torch.nn.functional.mse_loss(m2._norm(r), m2._norm(x)) for r in m2.prefix_decode(zz)
-    ) / 3
+    want = (
+        sum(torch.nn.functional.mse_loss(m2._norm(r), m2._norm(x)) for r in m2.prefix_decode(zz))
+        / 3
+    )
     assert torch.allclose(loss, want, atol=1e-6) and len(recons) == 3
 
 
