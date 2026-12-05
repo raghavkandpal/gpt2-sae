@@ -1,0 +1,99 @@
+"""TopK sparse autoencoder (Gao et al. 2024). Takes raw activations; normalization is in buffers."""
+
+import torch
+import torch.nn.functional as F
+from torch import nn
+
+
+class TopKSAE(nn.Module):
+    def __init__(self, d_model: int, d_sae: int, k: int):
+        super().__init__()
+        self.config = {"d_model": d_model, "d_sae": d_sae, "k": k}
+        self.k = k
+        enc = nn.Linear(d_model, d_sae)  # torch-default init, as in the official code
+        self.W_enc = nn.Parameter(enc.weight.data.clone())  # (d_sae, d_model)
+        self.b_enc = nn.Parameter(torch.zeros(d_sae))
+        self.W_dec = nn.Parameter(self.W_enc.data.T.clone())  # tied at init only: (d_model, d_sae)
+        self.b_pre = nn.Parameter(torch.zeros(d_model))  # lives in normalized space
+        self.register_buffer("mean", torch.zeros(d_model))
+        self.register_buffer("scale", torch.ones(()))
+        self.normalize_decoder()
+
+    # --- normalization (dataset-level, not per token: see PAPER_NOTES 7.6b) ---
+    @torch.no_grad()
+    def set_normalization(self, sample: torch.Tensor):
+        """mean and scalar scale so that E||x - mean||^2 = 1 on the sample."""
+        self.mean.copy_(sample.mean(0))
+        self.scale.copy_((sample - self.mean).pow(2).sum(-1).mean().sqrt())
+
+    @torch.no_grad()
+    def init_b_pre(self, sample: torch.Tensor, iters: int = 50):
+        """Geometric median (Weiszfeld) of the normalized sample. Call after set_normalization."""
+        xn = self._norm(sample)
+        m = xn.mean(0)
+        for _ in range(iters):
+            w = 1 / (xn - m).norm(dim=-1).clamp_min(1e-8)
+            m = (xn * w[:, None]).sum(0) / w.sum()
+        self.b_pre.copy_(m)
+
+    def _norm(self, x):
+        return (x - self.mean) / self.scale
+
+    # --- model ---
+    def _pre(self, xn):
+        return (xn - self.b_pre) @ self.W_enc.T + self.b_enc
+
+    def encode(self, x):
+        pre = self._pre(self._norm(x))
+        top = pre.topk(self.k, dim=-1)
+        return torch.zeros_like(pre).scatter(-1, top.indices, top.values.relu())
+
+    def decode(self, z):
+        return (z @ self.W_dec.T + self.b_pre) * self.scale + self.mean
+
+    def forward(self, x):
+        z = self.encode(x)
+        return self.decode(z), z
+
+    # --- training helpers ---
+    @torch.no_grad()
+    def normalize_decoder(self):
+        self.W_dec.div_(self.W_dec.norm(dim=0, keepdim=True).clamp_min(1e-8))
+
+    @torch.no_grad()
+    def project_decoder_grad(self):
+        """Remove the gradient component parallel to each (unit-norm) decoder column."""
+        g = self.W_dec.grad
+        g.sub_((g * self.W_dec).sum(0, keepdim=True) * self.W_dec)
+
+    def auxk_loss(self, x, dead_mask, k_aux: int = 512):
+        """AuxK: dead latents reconstruct the main residual. Zero if nothing is dead.
+
+        Residual is detached and the MSE is divided by the MSE of predicting the batch-mean residual.
+        """
+        n_dead = int(dead_mask.sum())
+        if n_dead == 0:
+            return x.new_zeros(())
+        xn = self._norm(x)
+        pre = self._pre(xn)
+        top = pre.topk(self.k, dim=-1)
+        z = torch.zeros_like(pre).scatter(-1, top.indices, top.values.relu())
+        e = (xn - (z @ self.W_dec.T + self.b_pre)).detach()
+        masked = pre.masked_fill(~dead_mask, float("-inf"))
+        a = masked.topk(min(k_aux, n_dead), dim=-1)
+        z_aux = torch.zeros_like(pre).scatter(-1, a.indices, a.values.relu())
+        e_hat = z_aux @ self.W_dec.T
+        denom = F.mse_loss(e, e.mean(0, keepdim=True).expand_as(e))
+        loss = F.mse_loss(e_hat, e) / denom
+        return torch.nan_to_num(loss, nan=0.0)
+
+    # --- io ---
+    def save(self, path):
+        torch.save({"config": self.config, "state_dict": self.state_dict()}, path)
+
+    @classmethod
+    def load(cls, path, device="cpu"):
+        ck = torch.load(path, map_location=device)
+        m = cls(**ck["config"])
+        m.load_state_dict(ck["state_dict"])
+        return m.to(device)
