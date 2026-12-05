@@ -17,6 +17,8 @@ class TopKSAE(nn.Module):
         self.b_pre = nn.Parameter(torch.zeros(d_model))  # lives in normalized space
         self.register_buffer("mean", torch.zeros(d_model))
         self.register_buffer("scale", torch.ones(()))
+        # training tokens since each latent last fired; train.py updates it, saved for dead counts
+        self.register_buffer("since_fired", torch.zeros(d_sae))
         self.normalize_decoder()
 
     # --- normalization (dataset-level, not per token: see PAPER_NOTES 7.6b) ---

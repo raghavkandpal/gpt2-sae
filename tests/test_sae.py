@@ -92,3 +92,19 @@ def test_auxk_matches_reference_when_k_aux_exceeds_n_dead():
     loss.backward()
     assert m.W_dec.grad[:, :8].abs().sum() > 0
     assert m.W_dec.grad[:, 8:].abs().sum() == 0
+
+
+def test_auxk_k_aux_below_n_dead_uses_top_k_aux_dead_latents():
+    m, x = make()
+    dead = torch.zeros(N, dtype=torch.bool)
+    dead[:8] = True
+    xn = (x - m.mean) / m.scale
+    pre = (xn - m.b_pre) @ m.W_enc.T + m.b_enc
+    v, i = pre.topk(K, -1)
+    z = torch.zeros_like(pre).scatter(-1, i, v.relu())
+    e = (xn - (z @ m.W_dec.T + m.b_pre)).detach()
+    av, ai = pre[:, :8].topk(3, -1)  # k_aux=3 < 8 dead
+    z_aux = torch.zeros_like(pre).scatter(-1, ai, av.relu())
+    ref = (((z_aux @ m.W_dec.T) - e) ** 2).mean() / ((e - e.mean(0)) ** 2).mean()
+    assert torch.allclose(_aux(m, x, dead, 3), ref, atol=1e-6)
+    assert not torch.allclose(_aux(m, x, dead, 3), _aux(m, x, dead, 8))
