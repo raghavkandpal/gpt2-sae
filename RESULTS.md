@@ -17,11 +17,25 @@ Full-scale run on an Apple M1 (16 GB, MPS, fp32). Checkpoint: `checkpoints/full.
 
 All targets met. NMSE 0.135 beats the paper's converged ~0.17 (interpolated for n=12288): the paper's number is at layer 8 on 64-token contexts, so not like for like (layer 6 is probably easier to reconstruct, see deviations). CE increase is higher than the paper's n=131072 figure, which is expected at a 10x smaller dictionary.
 
+## LR 8e-4 retrain (checkpoints/full_8e-4.pt)
+
+Same settings, lr 8e-4 (train 3540 s, 3604 s with eval). The 400-step check had suggested a large gain; at full length the two LRs end up nearly equal.
+
+| Metric | lr 4e-4 | lr 8e-4 |
+|---|---|---|
+| Variance explained, raw | 0.865 | 0.867 |
+| Variance explained, paper-style | 0.867 | 0.868 |
+| Dead (1M window) | 0.016% | 0.195% |
+| Never fired on held-out | 7.2% | 11.1% |
+| CE spliced / increase | 3.576 / 0.120 | 3.573 / 0.117 |
+
+8e-4 is marginally better on NMSE and CE but has about 12x more dead latents (still far under 10%). Not a meaningful difference; the tables above remain the 4e-4 run.
+
 ## Settings
 
 d_sae 12288, k 32, batch 4096, 2 epochs (4878 steps, 19.98M tokens), Adam lr 4e-4 constant, AuxK k_aux=512 alpha 1/32, dead window 1M tokens, seed default. 10M cached tokens from OpenWebText, ctx 128. CE eval on 256 held-out contexts.
 
-LR check (400 steps each, same settings): 1e-4 NMSE 0.384, 2e-4 0.298, 4e-4 0.231. Best was the top edge of the sweep, so a higher LR may do better; 8e-4 was not tried (15-min budget).
+LR check (400 steps each, same settings): 1e-4 NMSE 0.384, 2e-4 0.298, 4e-4 0.231. 8e-4 was checked later (400 steps: NMSE 0.191) and then run in full, see above.
 
 ## Wall-clock
 
