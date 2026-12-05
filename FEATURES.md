@@ -17,3 +17,18 @@ From `explore.py top` on `checkpoints/full.pt` (lr 4e-4 run): 2,000 fresh contex
 - **7352** is a formatting feature: it fires on the closing bracket of Wikipedia's `[ edit ]` heading marker, and more weakly on line breaks right after citation markers like `[30][31]`.
 
 Runners-up: 7437 survive/survival, 9687 scheduled/planned, 2538 TV episode, 4850 "he/she [said/says]".
+
+# Milestone 4: steering demo (feature 4382, Seattle)
+
+`explore.py steer --ckpt checkpoints/full.pt --feature 4382 --alpha A --prompt P --tokens 25`, greedy decoding. Alpha is in latent units; the feature's natural top activation is about 0.4.
+
+| Alpha | "I grew up in a city called" | "My favorite sports team is the" |
+|---|---|---|
+| 0 (baseline) | New York City, and I've always been a big fan of the city. | NFL. I love the NFL. I love the NFL. |
+| **0.5** | **Seattle**, and I've been in the city for about 20 years. I've been in Seattle for about 20 years. | **Seahawks**. They're a great team. |
+| 1.0 | **Seattle**, and I'm a bit of a nerd. | **Seahawks**. The Seahawks are a team that's a lot of people… |
+| 1.5 | , in the Pacific, and in the Pacific. | **Mariners**, but is it really? |
+| 3.0 | , in, and, Reign Reign Reign… | **Mariners**, Reign Reign Reign… |
+| 5–20 | Sounders Sounders Sounders… | (not run) |
+
+Around 1x the natural activation, the feature cleanly moves GPT-2 to Seattle: the city name, then its NFL and MLB teams. Above about 3x the text degenerates into repeated Seattle team names (Sounders, Reign: the city's MLS and NWSL clubs), so the direction still means "Seattle" even when fluency is gone. The hook adds the direction at every position after 0, prompt included.
