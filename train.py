@@ -1,0 +1,218 @@
+"""Train a TopK SAE on cached GPT-2 layer-6 activations, then evaluate (SPEC sections 2-3)."""
+
+import argparse
+import itertools
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from transformers import GPT2LMHeadModel, GPT2TokenizerFast
+
+from cache import CTX, pack, stream_texts
+from sae import TopKSAE
+
+DATA = Path("data")
+LAYER = 6
+AUX_ALPHA = 1 / 32
+K_AUX = 512
+# Deviation: the paper uses 10M tokens, which is our whole dataset; SPEC says ~1M.
+DEAD_TOKENS = 1_000_000
+FIRE_EPS = 1e-3  # official code: a latent fired if any top-k value > 1e-3
+
+
+def paper_nmse(x, x_hat):
+    """Paper-style NMSE: per token subtract the mean over d_model of x, scale to unit norm of x
+    (same mu/norm applied to x_hat), then error / error of predicting the batch mean."""
+    mu = x.mean(-1, keepdim=True)
+    nrm = (x - mu).norm(dim=-1, keepdim=True)
+    a, b = (x - mu) / nrm, (x_hat - mu) / nrm
+    return ((b - a) ** 2).sum() / ((a - a.mean(0)) ** 2).sum()
+
+
+def raw_nmse(x, x_hat):
+    return ((x_hat - x) ** 2).sum() / ((x - x.mean(0)) ** 2).sum()
+
+
+def get_batch(acts, idx, device):
+    return torch.from_numpy(acts[np.sort(idx)].astype(np.float32)).to(device)
+
+
+@torch.no_grad()
+def val_metrics(sae, acts, device, bs=4096):
+    """NMSE (raw and paper-style), L0 and never-fired fraction over the held-out rows."""
+    xs, xhs, l0, fired = (
+        [],
+        [],
+        [],
+        torch.zeros(sae.config["d_sae"], dtype=torch.bool, device=device),
+    )
+    for i in range(0, len(acts), bs):
+        x = torch.from_numpy(acts[i : i + bs].astype(np.float32)).to(device)
+        x_hat, z = sae(x)
+        xs.append(x), xhs.append(x_hat), l0.append((z > 0).sum(-1).float())
+        fired |= (z > FIRE_EPS).any(0)
+    x, x_hat = torch.cat(xs), torch.cat(xhs)
+    return {
+        "nmse_raw": raw_nmse(x, x_hat).item(),
+        "nmse_paper": paper_nmse(x, x_hat).item(),
+        "l0": torch.cat(l0).mean().item(),
+        "dead_frac": 1 - fired.float().mean().item(),
+    }
+
+
+@torch.no_grad()
+def ce_eval(sae, device, meta, n_ctx=256, bs=32):
+    """Mean next-token CE on fresh contexts: clean, SAE spliced after block 5, zero-ablated."""
+    tok = GPT2TokenizerFast.from_pretrained("gpt2")
+    tok.model_max_length = 10**9
+    model = GPT2LMHeadModel.from_pretrained("gpt2").to(device).eval()
+    _, texts = stream_texts()
+    skip = meta["n_tokens"] // 300  # docs the cache may have used (>=300 tokens/doc is generous)
+    docs = (tok(t)["input_ids"] for t in itertools.islice(texts, skip, None))
+    ctxs = torch.tensor(list(itertools.islice(pack(docs, CTX, tok.eos_token_id), n_ctx)))
+    mode = {"fn": None}
+
+    def hook(_, __, out):
+        if mode["fn"] is None:
+            return None
+        h = out[0] if isinstance(out, tuple) else out
+        h = torch.cat([h[:, :1], mode["fn"](h[:, 1:])], 1)  # position 0 untouched
+        return (h, *out[1:]) if isinstance(out, tuple) else h
+
+    model.transformer.h[LAYER - 1].register_forward_hook(hook)
+    fns = {
+        "clean": None,
+        "spliced": lambda h: sae(h.reshape(-1, h.shape[-1]))[0].reshape(h.shape),
+        "zero": torch.zeros_like,
+    }
+    res = {}
+    for name, fn in fns.items():
+        mode["fn"], tot = fn, 0.0
+        for i in range(0, len(ctxs), bs):
+            ids = ctxs[i : i + bs].to(device)
+            tot += model(ids, labels=ids).loss.item() * len(ids)
+        res[name] = tot / len(ctxs)
+    return res
+
+
+def print_table(v, ce):
+    inc_s, inc_z = ce["spliced"] - ce["clean"], ce["zero"] - ce["clean"]
+    rows = [
+        ("Variance explained (raw)", f"{1 - v['nmse_raw']:.3f}", "> 0.80"),
+        ("Variance explained (paper-style NMSE)", f"{1 - v['nmse_paper']:.3f}", "> 0.80"),
+        ("Dead features (never fire on held-out)", f"{v['dead_frac']:.3%}", "< 10%"),
+        ("L0", f"{v['l0']:.1f}", "= k"),
+        (
+            "CE clean / spliced / zero-ablated",
+            f"{ce['clean']:.3f} / {ce['spliced']:.3f} / {ce['zero']:.3f}",
+            "",
+        ),
+        (
+            "CE increase spliced vs zero-ablation",
+            f"{inc_s:.3f} vs {inc_z:.3f} ({inc_s / inc_z:.1%})",
+            "small",
+        ),
+    ]
+    for r in rows:
+        print(f"{r[0]:<42}{r[1]:<32}{r[2]}")
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--d-sae", type=int, default=12288)
+    p.add_argument("--k", type=int, default=32)
+    p.add_argument("--batch", type=int, default=4096)
+    p.add_argument("--epochs", type=int, default=2)
+    p.add_argument("--steps", type=int, help="override epochs*rows/batch")
+    p.add_argument("--lr", type=float, default=2e-4)
+    p.add_argument("--dead-tokens", type=int, default=DEAD_TOKENS)
+    p.add_argument("--log-every", type=int, default=50)
+    p.add_argument("--ckpt-every", type=int, default=1000)
+    p.add_argument("--eval-only", action="store_true")
+    p.add_argument("--eval-contexts", type=int, default=256)
+    p.add_argument("--out", default="checkpoints/sae.pt")
+    p.add_argument("--seed", type=int, default=0)
+    a = p.parse_args()
+    torch.manual_seed(a.seed)
+    rng = np.random.default_rng(a.seed)
+    device = "mps" if torch.backends.mps.is_available() else "cpu"
+
+    meta = json.loads((DATA / f"acts_L{LAYER}.json").read_text())
+    acts = np.memmap(DATA / f"acts_L{LAYER}.bin", dtype=np.float16, mode="r").reshape(
+        -1, meta["d_model"]
+    )
+    n_val = min(8192, len(acts) // 10)
+    train, val = acts[: len(acts) - n_val], acts[len(acts) - n_val :]
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    if a.eval_only:
+        sae = TopKSAE.load(out, device)
+    else:
+        sae = TopKSAE(meta["d_model"], a.d_sae, a.k).to(device)
+        sample = get_batch(
+            train, rng.choice(len(train), min(32768, len(train)), replace=False), device
+        )
+        sae.set_normalization(sample)  # also sets b_pre
+        xn = sae._norm(sample)
+        mse_scale = 1 / ((xn - xn.mean(0)) ** 2).mean().item()  # fixed at start, as in the paper
+        opt = torch.optim.Adam(sae.parameters(), lr=a.lr, betas=(0.9, 0.999), eps=6.25e-10)
+        steps = a.steps or a.epochs * (len(train) // a.batch)
+        since_fired = torch.zeros(a.d_sae, device=device)
+        log_path = out.parent / "train_log.jsonl"
+        log_path.write_text("")
+        print(f"device={device} rows={len(train)} steps={steps} mse_scale={mse_scale:.1f}")
+        t0, step = time.time(), 0
+        while step < steps:
+            perm = rng.permutation(len(train))
+            for i in range(0, len(perm) - a.batch + 1, a.batch):
+                if step >= steps:
+                    break
+                x = get_batch(train, perm[i : i + a.batch], device)
+                x_hat, z, pre = sae.forward_pre(x)
+                mse = F.mse_loss(sae._norm(x_hat), sae._norm(x))
+                dead = since_fired >= a.dead_tokens
+                aux = sae.auxk_loss(x, x_hat, pre, dead, K_AUX)
+                loss = mse_scale * mse + AUX_ALPHA * aux
+                opt.zero_grad()
+                loss.backward()
+                sae.project_decoder_grad()
+                opt.step()
+                sae.normalize_decoder()
+                with torch.no_grad():
+                    fired = (z > FIRE_EPS).any(0)
+                    since_fired = torch.where(fired, 0.0, since_fired + a.batch)
+                step += 1
+                if step % a.log_every == 0 or step == steps:
+                    with torch.no_grad():
+                        rec = {
+                            "step": step,
+                            "tokens": step * a.batch,
+                            "loss": loss.item(),
+                            "mse": mse.item(),
+                            "aux": aux.item(),
+                            "nmse_raw": raw_nmse(x, x_hat).item(),
+                            "nmse_paper": paper_nmse(x, x_hat).item(),
+                            "l0": (z > 0).sum(-1).float().mean().item(),
+                            "dead_frac": dead.float().mean().item(),
+                            "steps_per_s": step / (time.time() - t0),
+                        }
+                    with log_path.open("a") as f:
+                        f.write(json.dumps(rec) + "\n")
+                    print(" ".join(f"{k}={v:.4g}" for k, v in rec.items()))
+                if step % a.ckpt_every == 0:
+                    sae.save(out)
+        sae.save(out)
+        print(f"trained {step} steps in {time.time() - t0:.1f}s")
+
+    sae.eval()
+    v = val_metrics(sae, val, device)
+    ce = ce_eval(sae, device, meta, a.eval_contexts)
+    print_table(v, ce)
+
+
+if __name__ == "__main__":
+    main()
