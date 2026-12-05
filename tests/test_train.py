@@ -2,7 +2,7 @@ import numpy as np
 import torch
 from transformers import GPT2Config, GPT2LMHeadModel
 
-from train import ce_losses, split_rows
+from train import ce_losses, iter_batches, split_rows
 
 
 def test_split_rows_whole_spread_contexts_no_overlap():
@@ -47,3 +47,18 @@ def test_dead_fraction_na_when_unknown_or_undertrained():
     assert dead_fraction(m, {}, 7)[0] is None  # no tokens_trained saved
     m.since_fired.fill_(float("nan"))
     assert dead_fraction(m, {"dead_tokens": 100, "tokens_trained": 1000}, 7)[0] is None
+
+
+def test_iter_batches_one_epoch_covers_train_rows_once_and_shuffles():
+    acts = np.arange(1000, dtype=np.float16)[:, None].repeat(3, 1)  # row i holds the value i
+    train = np.setdiff1d(np.arange(1000), np.arange(100, 150))  # a held-out gap
+    rows = [
+        b[:, 0].long()
+        for b in iter_batches(acts, train, 32, np.random.default_rng(0), "cpu", chunk_rows=300)
+    ]
+    assert all(len(b) == 32 for b in rows)
+    seen = torch.cat(rows).numpy()
+    assert len(np.unique(seen)) == len(seen)  # no row twice in an epoch
+    assert np.isin(seen, train).all()  # never a held-out row
+    assert len(seen) >= len(train) - 4 * 32  # at most one partial batch dropped per chunk
+    assert not (np.diff(seen) > 0).all()  # shuffled, not file order

@@ -61,6 +61,19 @@ def get_batch(acts, idx, device):
     return torch.from_numpy(acts[np.sort(idx)].astype(np.float32)).to(device)
 
 
+def iter_batches(acts, train_idx, batch, rng, device, chunk_rows=2**20):
+    """One epoch of shuffled batches. Reads train rows in contiguous chunks (1.6 GB at 2**20 rows),
+    in random chunk order, shuffling within each chunk: random-row reads from a memmap bigger than
+    RAM cost ~380 ms per batch, a chunk read is one sequential pass.
+    shortcut: a batch mixes rows from one chunk (~8k contexts) only; interleave chunks if that shows."""
+    starts = rng.permutation(np.arange(0, len(train_idx), chunk_rows))
+    for s in starts:
+        chunk = acts[train_idx[s : s + chunk_rows]]  # sorted indices: near-sequential read
+        perm = rng.permutation(len(chunk))
+        for i in range(0, len(perm) - batch + 1, batch):  # drops < batch rows per chunk
+            yield torch.from_numpy(chunk[perm[i : i + batch]].astype(np.float32)).to(device)
+
+
 @torch.no_grad()
 def val_metrics(sae, acts, device, bs=4096):
     """NMSE (raw and paper-style), L0 and never-fired fraction over the held-out rows."""
@@ -237,16 +250,15 @@ def main():
         mse_scale = 1 / ((xn - xn.mean(0)) ** 2).mean().item()  # fixed at start, as in the paper
         opt = torch.optim.Adam(sae.parameters(), lr=a.lr, betas=(0.9, 0.999), eps=6.25e-10)
         steps = a.steps or a.epochs * (len(train_idx) // a.batch)
-        log_path = out.with_suffix(".jsonl")  # one log per checkpoint, so runs never overwrite each other
+        # one log per checkpoint, so runs never overwrite each other
+        log_path = out.with_suffix(".jsonl")
         log_path.write_text("")
         print(f"device={device} rows={len(train_idx)} steps={steps} mse_scale={mse_scale:.1f}")
         t0, step = time.time(), 0
         while step < steps:
-            perm = rng.permutation(train_idx)
-            for i in range(0, len(perm) - a.batch + 1, a.batch):
+            for x in iter_batches(acts, train_idx, a.batch, rng, device):
                 if step >= steps:
                     break
-                x = get_batch(acts, perm[i : i + a.batch], device)
                 mse, recons, z, pre = sae.matryoshka_loss(x)
                 x_hat = recons[-1]
                 dead = sae.since_fired >= a.dead_tokens

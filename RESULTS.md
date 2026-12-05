@@ -176,3 +176,12 @@ Single operations at 12,288 latents:
 - **Sparse decoding needs a real kernel.** Doing it with PyTorch gathers (131 ms) is slower than the dense matmul (57 ms), because it materializes a 400 MB gathered tensor.
 
 **What this means for v2:** a fast top-k (or the fused encoder + top-k) and sparse decode/backward kernels could plausibly halve the GPU time, from ~730 to ~350 ms. That is closer to 2x than the 5x first estimated, because the encoder matmul, top-k and elementwise work remain. Once the GPU is faster, random-row loading (~380 ms) becomes the bottleneck, so the data loader also needs a shuffle buffer: read large contiguous chunks into RAM and shuffle within them.
+
+**Chunked loader (after this profile).** `train.py` now reads the cache in contiguous 2^20-row chunks (1.6 GB), in random chunk order, shuffling within each chunk. Speed at step 300, against the earlier runs at the same point:
+
+| Latents | Random rows | Chunked | Speedup |
+|---|---|---|---|
+| 3,072 | 1.93 steps/s | 6.17 steps/s | 3.2x |
+| 12,288 | 1.56 steps/s | 2.06 steps/s | 1.3x |
+
+The 12,288 run's training-batch NMSE at step 300 is unchanged (0.266 vs 0.263, same lr). The headline runs above used the old random-row loader.
