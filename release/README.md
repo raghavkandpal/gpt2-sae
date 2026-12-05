@@ -11,7 +11,7 @@ datasets:
 
 # TopK and Matryoshka sparse autoencoders for GPT-2 small, layer 6
 
-A small-scale reproduction of the TopK SAE recipe from Gao et al. 2024, [*Scaling and Evaluating Sparse Autoencoders*](https://arxiv.org/abs/2406.04093), trained in about an hour on an Apple M1 laptop (16 GB), plus a Matryoshka variant ([Bussmann et al. 2025](https://arxiv.org/abs/2503.17547)) trained on the same data. Code, tests and the full write-up are at [github.com/raghavkandpal/gpt2-sae](https://github.com/raghavkandpal/gpt2-sae).
+A small-scale reproduction of the TopK SAE recipe from Gao et al. 2024, [*Scaling and Evaluating Sparse Autoencoders*](https://arxiv.org/abs/2406.04093), trained in about an hour on an Apple M1 laptop (16 GB), plus a Matryoshka variant ([Bussmann et al. 2025](https://arxiv.org/abs/2503.17547)) trained on the same data. Code, tests and the full write-up are at [github.com/square-diff/gpt2-sae](https://github.com/square-diff/gpt2-sae).
 
 ## Files
 
