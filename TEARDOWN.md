@@ -26,7 +26,7 @@ Paper numbers are read off log-scale figures and are good to about 10%.
 - **CE increase is higher than the paper's headline (0.120 vs ~0.073).** Expected: their figure is for a dictionary 10x larger. Loss recovered grows with n.
 - **Training wasn't converged.** NMSE was still falling at the end (0.140 → 0.135 over the last ~1,500 steps). The paper trains about 500x more tokens. On this laptop, more tokens means a bigger cache (15.4 GB per 10M) or more epochs over the same data.
 - **The learning rate check misled.** A 400-step sweep favoured 8e-4 strongly (NMSE 0.191 vs 0.231 at 4e-4). At full length the two ended almost level (0.867 vs 0.865 variance explained), with 8e-4 leaving 12x more dead latents. Short sweeps overstate gains from higher learning rates.
-- **Some features split by token rather than by concept.** The Seattle feature also fires at about half strength on every "Washington", including The Washington Post; the harm feature prefers the word "hurt". This is the token-level absorption and splitting that later work (Matryoshka SAEs, below) targets.
+- **Some features split by token rather than by concept.** The Seattle feature also fires at about half strength on every "Washington", including The Washington Post; the harm feature prefers the word "hurt". This is the token-level absorption and splitting that later work targets; the Matryoshka SAE (below) removes it from the Seattle feature.
 
 ## Deviations from the paper
 
@@ -54,7 +54,19 @@ A follow-up from Bussmann et al. 2025 (arXiv:2503.17547): same data, settings an
 
 **What matched the paper:** the nesting works as described: 3% of the dictionary recovers 57% of the variance, where the flat SAE's latent order carries no meaning. Full-size reconstruction is slightly worse (paper: 70% vs 72% on Gemma-2-2B; ours: 84.0% vs 86.5%), and training is slower (paper: about +50%; ours: +36%).
 
-**What we couldn't test:** the paper's main claim, less feature absorption, rests on the first-letter absorption metric, which SAEBench doesn't recommend below 1B parameters or 16k latents. We didn't run it, so whether Matryoshka fixes the Seattle/"Washington" kind of splitting here is open.
+**What we couldn't measure:** the paper's main claim, less feature absorption, rests on the first-letter absorption metric, which SAEBench doesn't recommend below 1B parameters or 16k latents. We didn't run it.
+
+**One case study instead: Seattle vs "Washington".** Pairing latents by decoder cosine (`compare.py`, 4,000 fresh contexts):
+
+| Latent | Seattle | Washington (any) |
+|---|---|---|
+| Flat 4382, "Seattle" | 0.39 | 0.20, on every occurrence |
+| Matryoshka 8578 (last group), cosine 0.64 to it | 0.35 | 0.00, on 3% |
+| Matryoshka 369 (first group), "Pacific Northwest", cosine 0.91 to flat 8669 | 0.57 | 0.47 |
+
+Matryoshka builds the hierarchy the paper describes: a broad Pacific Northwest feature in its first 384 latents, and a Seattle feature in its last group that no longer fires on "Washington". The ambiguity moved up into the broad feature, which fires on any "Washington", Washington Post included, rather than disappearing. That is one example on small counts (9 Seattle, 58 Washington).
+
+**Feature stability.** Matched by best decoder cosine (random directions: median 0.14), flat and Matryoshka share fewer features than you might expect: median 0.49, with 13% above 0.7. The overlap falls steadily by group, from 46% above 0.7 in Matryoshka's first 384 latents to 6% in its last 6,528, so the late groups mostly hold directions the flat SAE never learned. The two flat runs (lr 4e-4 and 8e-4) look more alike (median 0.71), but they share seed 0, and half their best matches are the same latent index. That similarity is mostly the shared initialization, so it says little about convergence. A proper stability test needs different seeds.
 
 **New in our run:** 29.5% of Matryoshka latents never fired on 8,001 held-out tokens (flat: 7.2%), while almost none are dead over 1M training tokens. The dictionary has become more skewed toward rare latents.
 
