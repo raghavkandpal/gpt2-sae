@@ -39,7 +39,7 @@ from safetensors.torch import load_file
 from sae import TopKSAE  # sae.py from the GitHub repo
 
 sae = TopKSAE(d_model=768, d_sae=12288, k=32)
-sae.load_state_dict(load_file(hf_hub_download("REPO_ID", "topk/sae.safetensors")), strict=False)  # since_fired is training-only
+sae.load_state_dict(load_file(hf_hub_download("square-diff/gpt2-small-l6-sae", "topk/sae.safetensors")), strict=False)  # since_fired is training-only
 
 # Matryoshka: TopKSAE(768, 12288, 32, groups=[384, 1152, 2688, 5760, 12288]) and "matryoshka/sae.safetensors"
 # h: GPT-2 hidden_states[6], shape (..., 768), positions 1+
