@@ -1,0 +1,51 @@
+# Milestone 2 results: TopK SAE, GPT-2 small layer 6
+
+Full-scale run on an Apple M1 (16 GB, MPS, fp32). Checkpoint: `checkpoints/full.pt` (gitignored).
+
+## Quality (held-out data; `train.py --eval-only`)
+
+| Metric | Ours | Paper (approx., from Figs.) | Target |
+|---|---|---|---|
+| Variance explained, raw (1 - NMSE vs mean predictor) | **0.865** | ~0.83 at n=12288 (interpolated, converged, layer 8) | > 0.80 |
+| Variance explained, paper-style NMSE | **0.867** | same | > 0.80 |
+| Dead latents (no fire in last 1M train tokens) | **0.016%** (2 of 12288) | ~1e-4 (n=2^17, L0=32) | < 10% |
+| Never fired on 8,001 held-out tokens | 7.2% | not reported | n/a |
+| L0 | 32.0 | 32 | = k |
+| CE clean / spliced / zero-ablated | 3.456 / 3.576 / 11.858 | n/a | n/a |
+| CE increase, spliced vs clean | **0.120** | ~0.073 (n=131072, layer 8) | small |
+| CE increase relative to zero-ablation (0.120 vs 8.402) | 1.4% | not comparable (paper avoids this metric) | small |
+
+All targets met. NMSE 0.135 beats the paper's converged ~0.17 (interpolated for n=12288): the paper's number is at layer 8 on 64-token contexts, so not like for like (layer 6 is probably easier to reconstruct, see deviations). CE increase is higher than the paper's n=131072 figure, which is expected at a 10x smaller dictionary.
+
+## Settings
+
+d_sae 12288, k 32, batch 4096, 2 epochs (4878 steps, 19.98M tokens), Adam lr 4e-4 constant, AuxK k_aux=512 alpha 1/32, dead window 1M tokens, seed default. 10M cached tokens from OpenWebText, ctx 128. CE eval on 256 held-out contexts.
+
+LR check (400 steps each, same settings): 1e-4 NMSE 0.384, 2e-4 0.298, 4e-4 0.231. Best was the top edge of the sweep, so a higher LR may do better; 8e-4 was not tried (15-min budget).
+
+## Wall-clock
+
+| Step | Time |
+|---|---|
+| Caching 10M tokens (15.4 GB) | ~14 min (12:35 to 12:49) |
+| LR check, 3 runs of 400 steps + eval | ~17 min (about 345 s each) |
+| Full training | 3443 s train (57 min), 3504 s with eval |
+| `--eval-only` | 53 s |
+
+Training ran at 1.42 steps/s, slower than the 2.19 steps/s measured earlier, with AuxK active from about step 250. Swap stayed at about 0.5 of 2 GB throughout.
+
+## Deviations from the paper
+
+1. **Layer 6** (`hidden_states[6]`) vs layer 8. Not directly comparable.
+2. **Normalization:** dataset-level mean and one scalar (buffers in the SAE, mse_scale 768) instead of per-token mean-subtract and unit norm. High-norm tokens get more weight. Position 0 (norm ~3000 vs ~79) is dropped.
+3. **Context 128** vs 64.
+4. **Tokens:** 20M trained (10M x 2 epochs) vs ~1e10 to convergence, roughly 500x less.
+5. **Batch 4096** vs 131072; LR 4e-4 picked from a 400-step sweep, not tuned to convergence.
+6. **Dead window 1M tokens** vs 10M (10M would equal the whole dataset). AuxK therefore starts early.
+7. No EMA of weights, fp32 on MPS, no encoder-magnitude init. Dataset OpenWebText (paper's dataset is unknown).
+8. Paper numbers are read off log-scale figures, good to about 10%.
+
+## Caveats
+
+- NMSE was still falling slowly at the end (0.140 at step 3350, 0.135 at the end); more tokens would help.
+- The AuxK term in the training log oscillates between 0 and ~1; it is normalized, so this reflects whether any latent was dead in that batch, not instability.
