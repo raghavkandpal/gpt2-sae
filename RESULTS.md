@@ -86,3 +86,40 @@ Same data and settings as the 4e-4 flat run (d_sae 12288, k 32, batch 4096, 4878
 - **The cost at full size is small but real:** 2.5 points of variance explained and 0.034 nats of CE, in line with the paper's report of slightly worse reconstruction (70% vs 72% on Gemma-2-2B).
 - **More latents are rare.** 29.5% never fired on the held-out sample vs 7.2% for flat, while the 1M-token dead fraction stays tiny (0.024%). The large later groups seem to hold rarer, more specific features, which 8,001 tokens don't reach.
 - Deviations from Bussmann et al. 2025: per-token TopK instead of BatchTopK, the mean over prefixes instead of the sum (as the official trainer does), and fixed prefixes. Absorption was not measured (the metric isn't validated below 1B parameters).
+
+# Feature comparison across SAEs (`compare.py`)
+
+## Matching decoder directions
+
+For each latent, the highest cosine similarity between its decoder direction and any decoder direction of the other SAE. Random unit vectors give a median of 0.139 here.
+
+| Pair | Median best cosine | > 0.9 | > 0.7 | > 0.5 |
+|---|---|---|---|---|
+| Flat 4e-4 vs flat 8e-4 | 0.713 | 13.7% | 52.5% | 85.1% |
+| Flat vs Matryoshka | 0.493 | 1.5% | 12.9% | 48.4% |
+
+Matryoshka latents matched against the flat SAE, by group:
+
+| Matryoshka latents | Median best cosine | > 0.7 |
+|---|---|---|
+| 0–384 | 0.678 | 45.8% |
+| 384–1152 | 0.634 | 36.7% |
+| 1152–2688 | 0.578 | 23.8% |
+| 2688–5760 | 0.499 | 12.6% |
+| 5760–12288 | 0.370 | 5.6% |
+
+- All runs use seed 0, so they start from the same weights. For the two flat runs, 50.2% of best matches are the same latent index, so much of their similarity is shared initialization, not convergence. For flat vs Matryoshka only 12.9% are, and same-index pairs have median cosine 0.098: the Matryoshka loss moved latents far from where they started.
+- Matryoshka's early groups resemble flat features; its late groups mostly hold directions the flat SAE doesn't have.
+
+## Seattle vs "Washington"
+
+Mean activation on each word over 4,000 fresh contexts (`compare.py words`; 58 "Washington", 9 "Seattle", 5 "Portland"). Latents were paired by decoder cosine.
+
+| Latent | Seattle | Portland | Washington (any) |
+|---|---|---|---|
+| Flat 8669, "Pacific Northwest cities" | 0.40 | 0.45 | 0.22 |
+| Matryoshka 369 (group 1), cosine 0.91 to flat 8669 | 0.57 | 0.62 | 0.47 |
+| Flat 4382, "Seattle" | 0.39 | 0.15 | **0.20, on 100% of occurrences** |
+| Matryoshka 8578 (group 5), cosine 0.64 to flat 4382 | 0.35 | 0.11 | **0.00, on 3%** |
+
+The flat Seattle feature fires on every "Washington", Washington Post included. Matryoshka puts a broad Pacific Northwest feature in its first group and a Seattle feature in its last, and the Seattle feature no longer fires on "Washington". The broad parent takes "Washington" instead, so the ambiguity moved up the hierarchy rather than disappearing. One example on small counts, not an absorption metric.
