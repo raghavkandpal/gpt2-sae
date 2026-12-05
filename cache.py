@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import time
+import traceback
 from pathlib import Path
 
 import numpy as np
@@ -46,10 +47,17 @@ def run(main):
     read task retrying a closed file; Arrow's thread pool then blocks process exit for many
     minutes (apache/arrow#45214, datasets only guards pyarrow<=24). Close/gc didn't help.
     """
-    main()
+    code = 0
+    try:
+        main()
+    except SystemExit as e:  # argparse errors / --help
+        code = e.code if isinstance(e.code, int) else 1
+    except BaseException:  # noqa: BLE001 - any failure must still reach os._exit, or the hang returns
+        traceback.print_exc()
+        code = 1
     sys.stdout.flush()
     sys.stderr.flush()
-    os._exit(0)
+    os._exit(code)
 
 
 def main():
