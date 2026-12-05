@@ -37,6 +37,14 @@ def raw_nmse(x, x_hat):
     return ((x_hat - x) ** 2).sum() / ((x - x.mean(0)) ** 2).sum()
 
 
+def eval_ends(sae):
+    """Prefix ends for the per-prefix NMSE: the SAE's groups, else the paper's fractions of d_sae."""
+    if sae.config["groups"]:
+        return sae.config["groups"]
+    d = sae.config["d_sae"]
+    return [max(1, d * f // 32) for f in (1, 3, 7, 15)] + [d]
+
+
 def split_rows(n_rows, ctx_rows=CTX - 1, every=10, cap=8192):
     """Hold out whole contexts spread over the file (every `every`-th, thinned to fit `cap` rows).
     Returns (train_idx, val_idx); a trailing partial context stays in train."""
@@ -56,19 +64,26 @@ def get_batch(acts, idx, device):
 @torch.no_grad()
 def val_metrics(sae, acts, device, bs=4096):
     """NMSE (raw and paper-style), L0 and never-fired fraction over the held-out rows."""
+    ends = eval_ends(sae)
     xs, xhs, l0, fired = (
         [],
-        [],
+        [[] for _ in ends],
         [],
         torch.zeros(sae.config["d_sae"], dtype=torch.bool, device=device),
     )
     for i in range(0, len(acts), bs):
         x = torch.from_numpy(acts[i : i + bs].astype(np.float32)).to(device)
-        x_hat, z = sae(x)
-        xs.append(x), xhs.append(x_hat), l0.append((z > 0).sum(-1).float())
+        z = sae.encode(x)
+        xs.append(x), l0.append((z > 0).sum(-1).float())
         fired |= (z > FIRE_EPS).any(0)
-    x, x_hat = torch.cat(xs), torch.cat(xhs)
+        for acc, r in zip(xhs, sae.prefix_decode(z, ends)):
+            acc.append(r)
+    x = torch.cat(xs)
+    xhs = [torch.cat(a) for a in xhs]
+    x_hat = xhs[-1]
     return {
+        "prefix_ends": ends,
+        "nmse_prefix": [raw_nmse(x, r).item() for r in xhs],
         "nmse_raw": raw_nmse(x, x_hat).item(),
         "nmse_paper": paper_nmse(x, x_hat).item(),
         "l0": torch.cat(l0).mean().item(),
@@ -154,6 +169,11 @@ def print_table(v, ce, dead_train, dead_tokens):
         ),
         ("L0", f"{v['l0']:.1f}", "= k"),
         (
+            "Raw NMSE at prefixes " + "/".join(map(str, v["prefix_ends"])),
+            " / ".join(f"{n:.3f}" for n in v["nmse_prefix"]),
+            "",
+        ),
+        (
             "CE clean / spliced / zero-ablated",
             f"{ce['clean']:.3f} / {ce['spliced']:.3f} / {ce['zero']:.3f}",
             "",
@@ -171,6 +191,7 @@ def print_table(v, ce, dead_train, dead_tokens):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--d-sae", type=int, default=12288)
+    p.add_argument("--groups", help="Matryoshka cumulative prefix ends, e.g. 384,1152,12288")
     p.add_argument("--k", type=int, default=32)
     p.add_argument("--batch", type=int, default=4096)
     p.add_argument("--epochs", type=int, default=2)
@@ -181,7 +202,9 @@ def main():
     p.add_argument("--ckpt-every", type=int, default=1000)
     p.add_argument("--eval-only", action="store_true")
     p.add_argument("--eval-contexts", type=int, default=256)
-    p.add_argument("--out", default="checkpoints/sae.pt", help="checkpoint FILE path (not a directory)")
+    p.add_argument(
+        "--out", default="checkpoints/sae.pt", help="checkpoint FILE path (not a directory)"
+    )
     p.add_argument("--seed", type=int, default=0)
     a = p.parse_args()
     torch.manual_seed(a.seed)
@@ -200,7 +223,12 @@ def main():
     if a.eval_only:
         sae = TopKSAE.load(out, device)
     else:
-        sae = TopKSAE(meta["d_model"], a.d_sae, a.k).to(device)
+        sae = TopKSAE(
+            meta["d_model"],
+            a.d_sae,
+            a.k,
+            [int(g) for g in a.groups.split(",")] if a.groups else None,
+        ).to(device)
         sample = get_batch(
             acts, rng.choice(train_idx, min(32768, len(train_idx)), replace=False), device
         )
@@ -219,8 +247,8 @@ def main():
                 if step >= steps:
                     break
                 x = get_batch(acts, perm[i : i + a.batch], device)
-                x_hat, z, pre = sae.forward_pre(x)
-                mse = F.mse_loss(sae._norm(x_hat), sae._norm(x))
+                mse, recons, z, pre = sae.matryoshka_loss(x)
+                x_hat = recons[-1]
                 dead = sae.since_fired >= a.dead_tokens
                 aux = sae.auxk_loss(x, x_hat, pre, dead, K_AUX)
                 loss = mse_scale * mse + AUX_ALPHA * aux
@@ -243,13 +271,23 @@ def main():
                             "aux": aux.item(),
                             "nmse_raw": raw_nmse(x, x_hat).item(),
                             "nmse_paper": paper_nmse(x, x_hat).item(),
+                            "nmse_prefix": [
+                                raw_nmse(x, r).item() for r in sae.prefix_decode(z, eval_ends(sae))
+                            ],
                             "l0": (z > 0).sum(-1).float().mean().item(),
                             "dead_frac": dead.float().mean().item(),
                             "steps_per_s": step / (time.time() - t0),
                         }
                     with log_path.open("a") as f:
                         f.write(json.dumps(rec) + "\n")
-                    print(" ".join(f"{k}={v:.4g}" for k, v in rec.items()))
+                    print(
+                        " ".join(
+                            f"{k}=[{','.join(f'{u:.3f}' for u in v)}]"
+                            if isinstance(v, list)
+                            else f"{k}={v:.4g}"
+                            for k, v in rec.items()
+                        )
+                    )
                 if step % a.ckpt_every == 0:
                     sae.save(out, dead_tokens=a.dead_tokens, tokens_trained=step * a.batch)
         sae.save(out, dead_tokens=a.dead_tokens, tokens_trained=step * a.batch)
