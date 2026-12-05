@@ -18,6 +18,7 @@ Paper numbers are read off log-scale figures and are good to about 10%.
 
 - **TopK keeps latents alive.** With AuxK and tied init, only 2 of 12,288 latents were dead at the end, in line with the paper's claim that TopK plus AuxK nearly eliminates dead latents.
 - **No sparsity coefficient to tune.** k sets L0 exactly (32.0), so the only real hyperparameter search was the learning rate.
+- **Error scales as a power law in dictionary size.** NMSE ∝ n^-0.22 over 3,072 to 12,288 latents, close to the paper's -0.24 to -0.26 (section below).
 - **Reconstruction quality is in the paper's range.** 86.5% variance explained clears the 80% target. The paper's ~83% is for layer 8; mid-depth layers reconstruct more easily (the paper's layer ablation shows NMSE rising with depth), so ours is probably not better like for like.
 - **Features are interpretable and steerable.** Five clear features from a sample of 300 (a city, mobile devices, sufficiency, harm, a Wikipedia formatting marker), and adding the Seattle feature at about its natural activation turns "a city called New York City" into "a city called Seattle".
 
@@ -27,6 +28,18 @@ Paper numbers are read off log-scale figures and are good to about 10%.
 - **Training wasn't converged.** NMSE was still falling at the end (0.140 → 0.135 over the last ~1,500 steps). The paper trains about 500x more tokens. On this laptop, more tokens means a bigger cache (15.4 GB per 10M) or more epochs over the same data.
 - **The learning rate check misled.** A 400-step sweep favoured 8e-4 strongly (NMSE 0.191 vs 0.231 at 4e-4). At full length the two ended almost level (0.867 vs 0.865 variance explained), with 8e-4 leaving 12x more dead latents. Short sweeps overstate gains from higher learning rates.
 - **Some features split by token rather than by concept.** The Seattle feature also fires at about half strength on every "Washington", including The Washington Post; the harm feature prefers the word "hurt". This is the token-level absorption and splitting that later work targets; the Matryoshka SAE (below) removes it from the Seattle feature.
+
+## Scaling with dictionary size
+
+The paper's headline is that SAE error falls as a power law in the number of latents. We trained 3,072 and 6,144 latents alongside the main 12,288, all on the same 20M tokens at k=32, with the learning rate scaled as 1/sqrt(n) as the paper prescribes.
+
+| Latents | Variance explained | CE increase |
+|---|---|---|
+| 3,072 | 0.816 | 0.190 |
+| 6,144 | 0.845 | 0.142 |
+| 12,288 | 0.865 | 0.120 |
+
+NMSE fits n^-0.22 within 1.1%, against the paper's -0.24 (averaged over k) to -0.26 (GPT-2 small). That is close for three points, 500x fewer tokens and a different layer. The slope flattens from -0.25 to -0.20 at the larger end, which fits undertraining: a fixed token budget hurts bigger dictionaries more, and the paper measures at convergence. Even 3,072 latents clear the 80% target.
 
 ## Deviations from the paper
 

@@ -123,3 +123,20 @@ Mean activation on each word over 4,000 fresh contexts (`compare.py words`; 58 "
 | Matryoshka 8578 (group 5), cosine 0.64 to flat 4382 | 0.35 | 0.11 | **0.00, on 3%** |
 
 The flat Seattle feature fires on every "Washington", Washington Post included. Matryoshka puts a broad Pacific Northwest feature in its first group and a Seattle feature in its last, and the Seattle feature no longer fires on "Washington". The broad parent takes "Washington" instead, so the ambiguity moved up the hierarchy rather than disappearing. One example on small counts, not an absorption metric.
+
+# Scaling with dictionary size (checkpoints/scale_*.pt)
+
+Same data, k=32, 2 epochs (20M tokens), batch 4096. Learning rate scaled as 1/sqrt(n) from 4e-4 at 12,288, following the paper's LR rule: 8e-4 at 3,072 and 5.66e-4 at 6,144.
+
+| Latents | Variance explained (raw / paper-style) | Raw NMSE | CE increase | Never fired on held-out | Dead (1M) | Train time |
+|---|---|---|---|---|---|---|
+| 3,072 | 0.816 / 0.820 | 0.184 | 0.190 (2.3%) | 0.07% | 0% | 37 min |
+| 6,144 | 0.845 / 0.848 | 0.155 | 0.142 (1.7%) | 1.0% | 0.016% | 49 min |
+| 12,288 | 0.865 / 0.867 | 0.135 | 0.120 (1.4%) | 7.2% | 0.016% | 57 min |
+
+Power-law fits over the three points (max fit error in brackets):
+- **NMSE ∝ n^-0.22** (1.1%): each doubling multiplies the error by 0.86. Paper-style NMSE gives -0.218. The paper reports -0.24 averaged over k, and about -0.26 on GPT-2 small, at convergence.
+- **CE increase ∝ n^-0.33** (4.2%).
+- The slope flattens between pairs: -0.25 from 3,072 to 6,144, -0.20 from 6,144 to 12,288. A fixed 20M-token budget undertrains larger dictionaries more, and the paper's exponent is measured at convergence, so the true L(N) slope here is probably steeper than -0.22.
+- The share of latents that never fire on 8,001 held-out tokens grows fast with n (0.07% → 1.0% → 7.2%): bigger dictionaries spend more latents on rare features.
+- Training time grows much less than the encoder FLOPs (4x the latents, 1.5x the time), so the step time isn't dominated by the matmuls.

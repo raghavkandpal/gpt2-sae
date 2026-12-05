@@ -15,6 +15,8 @@ Sparse autoencoders on GPT-2 small's layer-6 residual stream, trained on an M1 l
 | Dead latents | 0.016% | 0.024% | ~0.01% |
 | CE increase when spliced in | **0.120** nats | 0.154 nats | ~0.073 (10x larger dictionary) |
 
+**Scaling:** with 3,072, 6,144 and 12,288 latents, error falls as n^-0.22, close to the paper's -0.24 to -0.26.
+
 **Features:** a city (Seattle), mobile devices, "enough to", hurt/harm, a Wikipedia formatting marker. **Steering:** adding the Seattle feature turns GPT-2's "I grew up in a city called New York City" into "…called Seattle".
 
 - [TEARDOWN.md](TEARDOWN.md): what matched the paper, what didn't and why, all deviations

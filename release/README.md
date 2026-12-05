@@ -58,6 +58,18 @@ x_hat, z = sae(h)
 
 The paper's numbers are for layer 8, 64-token contexts and about 500x more tokens, so the comparison is loose.
 
+## Scaling with dictionary size
+
+Extra runs at 3,072 and 6,144 latents (not released), same data, learning rate scaled as 1/sqrt(n):
+
+| Latents | Variance explained | CE increase |
+|---|---|---|
+| 3,072 | 0.816 | 0.190 |
+| 6,144 | 0.845 | 0.142 |
+| 12,288 | 0.865 | 0.120 |
+
+NMSE fits n^-0.22, close to the paper's -0.24 to -0.26 at convergence.
+
 ## Matryoshka variant
 
 The loss is the mean of the reconstruction errors using only the first 384, 1152, 2688, 5760 and all 12288 latents, so early latents must reconstruct on their own. Same data, settings and lr; 78 min of training.
