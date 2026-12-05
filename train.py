@@ -104,17 +104,22 @@ def ce_losses(model, ctxs, fns, layer_idx, device, bs=32):
     return res
 
 
-@torch.no_grad()
-def ce_eval(sae, device, meta, n_ctx=256, bs=32):
-    """CE on fresh contexts: clean, SAE spliced after block 5, zero-ablated."""
+def fresh_contexts(meta, n_ctx):
+    """n_ctx token contexts of CTX tokens from the cache's dataset, past the docs it may have used."""
     tok = GPT2TokenizerFast.from_pretrained("gpt2")
     tok.model_max_length = 10**9
-    model = GPT2LMHeadModel.from_pretrained("gpt2").to(device).eval()
     name, texts = stream_texts()
     assert name == meta["dataset"], f"cache used {meta['dataset']}, streaming {name}"
     skip = meta["n_tokens"] // 300  # docs the cache may have used (>=300 tokens/doc is generous)
     docs = (tok(t)["input_ids"] for t in itertools.islice(texts, skip, None))
-    ctxs = torch.tensor(list(itertools.islice(pack(docs, CTX, tok.eos_token_id), n_ctx)))
+    return tok, torch.tensor(list(itertools.islice(pack(docs, CTX, tok.eos_token_id), n_ctx)))
+
+
+@torch.no_grad()
+def ce_eval(sae, device, meta, n_ctx=256, bs=32):
+    """CE on fresh contexts: clean, SAE spliced after block 5, zero-ablated."""
+    _, ctxs = fresh_contexts(meta, n_ctx)
+    model = GPT2LMHeadModel.from_pretrained("gpt2").to(device).eval()
     fns = {
         "clean": None,
         "spliced": lambda h: sae(h.reshape(-1, h.shape[-1]))[0].reshape(h.shape),
