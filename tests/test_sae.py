@@ -108,3 +108,12 @@ def test_auxk_k_aux_below_n_dead_uses_top_k_aux_dead_latents():
     ref = (((z_aux @ m.W_dec.T) - e) ** 2).mean() / ((e - e.mean(0)) ** 2).mean()
     assert torch.allclose(_aux(m, x, dead, 3), ref, atol=1e-6)
     assert not torch.allclose(_aux(m, x, dead, 3), _aux(m, x, dead, 8))
+
+
+def test_load_old_checkpoint_without_since_fired(tmp_path):
+    m, x = make()
+    sd = {k: v for k, v in m.state_dict().items() if k != "since_fired"}
+    torch.save({"config": m.config, "state_dict": sd}, tmp_path / "old.pt")
+    m2 = TopKSAE.load(tmp_path / "old.pt", "cpu")
+    assert m2.since_fired.isnan().all()
+    assert torch.equal(m(x)[0], m2(x)[0])

@@ -128,12 +128,25 @@ def ce_eval(sae, device, meta, n_ctx=256, bs=32):
     return ce_losses(model, ctxs, fns, LAYER - 1, device, bs)
 
 
+def dead_fraction(sae, ck, default_cutoff):
+    """Dead fraction from the saved training window, or None if unknown (old checkpoint, or fewer
+    tokens trained than the cutoff so nothing could have been counted dead)."""
+    cutoff = ck.get("dead_tokens", default_cutoff)
+    if torch.isnan(sae.since_fired).any() or ck.get("tokens_trained", 0) < cutoff:
+        return None, cutoff
+    return (sae.since_fired >= cutoff).float().mean().item(), cutoff
+
+
 def print_table(v, ce, dead_train, dead_tokens):
     inc_s, inc_z = ce["spliced"] - ce["clean"], ce["zero"] - ce["clean"]
     rows = [
         ("Variance explained (raw)", f"{1 - v['nmse_raw']:.3f}", "> 0.80"),
         ("Variance explained (paper-style NMSE)", f"{1 - v['nmse_paper']:.3f}", "> 0.80"),
-        (f"Dead (no fire in last {dead_tokens:,} train tokens)", f"{dead_train:.3%}", "< 10%"),
+        (
+            f"Dead (no fire in last {dead_tokens:,} train tokens)",
+            f"{dead_train:.3%}" if dead_train is not None else "n/a",
+            "< 10%",
+        ),
         (
             f"Never fired on {v['heldout_tokens']:,} held-out tokens",
             f"{v['heldout_never_fired']:.3%}",
@@ -238,14 +251,15 @@ def main():
                         f.write(json.dumps(rec) + "\n")
                     print(" ".join(f"{k}={v:.4g}" for k, v in rec.items()))
                 if step % a.ckpt_every == 0:
-                    sae.save(out)
-        sae.save(out)
+                    sae.save(out, dead_tokens=a.dead_tokens, tokens_trained=step * a.batch)
+        sae.save(out, dead_tokens=a.dead_tokens, tokens_trained=step * a.batch)
         print(f"trained {step} steps in {time.time() - t0:.1f}s")
 
     sae.eval()
     v = val_metrics(sae, val, device)
     ce = ce_eval(sae, device, meta, a.eval_contexts)
-    print_table(v, ce, (sae.since_fired >= a.dead_tokens).float().mean().item(), a.dead_tokens)
+    dead_train, cutoff = dead_fraction(sae, torch.load(out, map_location="cpu"), a.dead_tokens)
+    print_table(v, ce, dead_train, cutoff)
 
 
 if __name__ == "__main__":

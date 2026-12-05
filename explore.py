@@ -9,7 +9,7 @@ import torch
 from transformers import GPT2LMHeadModel, GPT2Model, GPT2TokenizerFast
 
 from sae import TopKSAE
-from train import DATA, LAYER, fresh_contexts
+from train import DATA, FIRE_EPS, LAYER, fresh_contexts
 
 ROWS = 127  # rows per context: position 0 is dropped, as in the cache
 WINDOW = 8  # tokens of context each side of the max
@@ -22,11 +22,20 @@ def merge_topk(vals, idx, new_vals, new_idx, k):
     return top.values, i.gather(1, top.indices)
 
 
-def render_html(features):
+def chunk_topk(z, first_ctx, k):
+    """Per feature, the top-k contexts of z (B, ROWS, d) by their best row. -> (vals, row ids),
+    each (d, min(k, B)); id = context * ROWS + row. One slot per context, so no duplicates."""
+    m, r = z.max(1)
+    v, i = m.T.topk(min(k, z.shape[0]), dim=1)
+    return v, (i + first_ctx) * ROWS + r.T.gather(1, i)
+
+
+def render_html(features, header=""):
     """features: [{id, freq, examples: [{tokens: [str], acts: [float], hit: int}]}] -> page."""
     out = [
         "<!doctype html><meta charset=utf-8><title>SAE features</title>",
         "<style>body{font:14px sans-serif;margin:2em}.ex{font-family:monospace}.hit{outline:1px solid #000}</style>",
+        f"<p>{html.escape(header)}</p>",
     ]
     for f in features:
         mx = max(max(e["acts"]) for e in f["examples"]) or 1.0
@@ -64,13 +73,15 @@ def top(a, device):
     vals = torch.full((d, a.examples), -1.0, device=device)
     idx = torch.full((d, a.examples), -1, dtype=torch.long, device=device)
     freq = torch.zeros(d, device=device)
-    for s, z in act_chunks(model, ctxs, sae, device):  # pass 1: top rows per feature
-        z = z.reshape(-1, d)
-        v, i = z.T.topk(min(a.examples, len(z)), dim=1)
-        vals, idx = merge_topk(vals, idx, v, i + s * ROWS, a.examples)
-        freq += (z > 0).sum(0)
-    order = freq.argsort(descending=True)[: a.max_features]
-    order = order[freq[order] > 0].tolist()
+    for s, z in act_chunks(model, ctxs, sae, device):  # pass 1: best row of the best contexts
+        v, i = chunk_topk(z, s, a.examples)
+        vals, idx = merge_topk(vals, idx, v, i, a.examples)
+        freq += (z > FIRE_EPS).sum((0, 1))
+    alive = freq.argsort(descending=True)
+    alive = alive[freq[alive] > 0]
+    if len(alive) > a.max_features:  # spread evenly over the frequency ranking, not just the top
+        alive = alive[torch.linspace(0, len(alive) - 1, a.max_features).round().long()]
+    order = alive.tolist()
     pending = {}  # context index -> [(feature slot, example slot, row in context)]
     feats = []
     for fi, f in enumerate(order):
@@ -88,7 +99,11 @@ def top(a, device):
                 e["acts"] = z[c - s, lo:hi, feats[fi]["id"]].tolist()
                 e["tokens"] = [tok.decode([t]) for t in ctxs[c, lo + 1 : hi + 1].tolist()]
                 e["hit"] = row - lo
-    Path(a.out).write_text(render_html(feats))
+    header = (
+        f"{len(feats)} features, picked evenly across the firing-frequency ranking "
+        f"(most frequent first) of {int((freq > 0).sum())} alive features; {len(ctxs)} contexts."
+    )
+    Path(a.out).write_text(render_html(feats, header))
     print(f"wrote {a.out}: {len(feats)} features, {len(pending)} contexts shown")
 
 
@@ -131,7 +146,12 @@ def main():
     s = sub.add_parser("steer")
     s.add_argument("--ckpt", default="checkpoints/sae.pt")
     s.add_argument("--feature", type=int, required=True)
-    s.add_argument("--alpha", type=float, required=True)
+    s.add_argument(
+        "--alpha",
+        type=float,
+        required=True,
+        help="in latent-activation units: adds alpha * scale * W_dec[:, i] (scale = SAE input norm)",
+    )
     s.add_argument("--prompt", required=True)
     s.add_argument("--tokens", type=int, default=40)
     a = p.parse_args()

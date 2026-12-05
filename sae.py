@@ -95,12 +95,16 @@ class TopKSAE(nn.Module):
         return torch.nan_to_num(F.mse_loss(e_hat, e) / denom, nan=0.0)
 
     # --- io ---
-    def save(self, path):
-        torch.save({"config": self.config, "state_dict": self.state_dict()}, path)
+    def save(self, path, **extra):
+        """extra (e.g. dead_tokens, tokens_trained) sits beside, not inside, config/state_dict."""
+        torch.save({"config": self.config, "state_dict": self.state_dict(), **extra}, path)
 
     @classmethod
     def load(cls, path, device="cpu"):
         ck = torch.load(path, map_location=device)
         m = cls(**ck["config"])
-        m.load_state_dict(ck["state_dict"])
+        sd = ck["state_dict"]
+        if "since_fired" not in sd:  # older checkpoint: unknown, NaN so it can't read as 0% dead
+            sd = {**sd, "since_fired": torch.full((ck["config"]["d_sae"],), float("nan"))}
+        m.load_state_dict(sd)
         return m.to(device)

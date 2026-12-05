@@ -34,3 +34,16 @@ def test_ce_excludes_position0_and_identity_splice_is_exact():
     ref = torch.nn.functional.cross_entropy(lg.reshape(-1, 50), ids[:, 2:].reshape(-1))
     assert abs(r["clean"] - ref.item()) < 1e-5
     assert r["id"] == r["clean"] and r["zero"] != r["clean"]
+
+
+def test_dead_fraction_na_when_unknown_or_undertrained():
+    from sae import TopKSAE
+    from train import dead_fraction
+
+    m = TopKSAE(4, 8, 2)
+    m.since_fired.copy_(torch.tensor([0, 0, 0, 0, 0, 0, 500.0, 500.0]))
+    assert dead_fraction(m, {"dead_tokens": 100, "tokens_trained": 1000}, 7) == (0.25, 100)
+    assert dead_fraction(m, {"dead_tokens": 100, "tokens_trained": 50}, 7) == (None, 100)
+    assert dead_fraction(m, {}, 7)[0] is None  # no tokens_trained saved
+    m.since_fired.fill_(float("nan"))
+    assert dead_fraction(m, {"dead_tokens": 100, "tokens_trained": 1000}, 7)[0] is None

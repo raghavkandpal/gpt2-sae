@@ -50,7 +50,7 @@ Deviations from the paper are allowed for compute, but each one is listed in the
 ## 4. `explore.py`: look inside
 
 - Top 20 activating contexts per feature, written to a static HTML page with highlighted tokens.
-- Steering: during generation add `alpha * W_dec[:, i]` to the layer-6 residual; compare outputs with and without.
+- Steering: during generation add `alpha * W_dec[:, i]` to the layer-6 residual, with alpha in latent-activation units (the decoder column is scaled into raw space by the SAE's input `scale`); compare outputs with and without.
 
 ## Milestones
 

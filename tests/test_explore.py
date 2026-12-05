@@ -34,3 +34,15 @@ def test_render_html_escapes_tokens():
     page = render_html(f)
     assert "<script>" not in page and "&lt;script&gt;" in page and "a&amp;b" in page
     assert 'title="1.000"' in page and "Feature 3" in page
+
+
+def test_chunk_topk_one_slot_per_context():
+    from explore import ROWS, chunk_topk
+
+    z = torch.zeros(2, ROWS, 3)
+    z[0, :20, :] = torch.rand(20, 3) + 5  # context 0 has many high rows
+    z[1, 7, :] = 1.0
+    v, ids = chunk_topk(z, 10, k=2)
+    for f in range(3):
+        assert sorted((ids[f] // ROWS).tolist()) == [10, 11]
+    assert (ids[:, 0] % ROWS == z[0].argmax(0)).all() and v[:, 0].min() > 5
