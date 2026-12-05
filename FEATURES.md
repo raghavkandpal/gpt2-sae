@@ -12,7 +12,7 @@ From `explore.py top` on `checkpoints/full.pt` (lr 4e-4 run): 2,000 fresh contex
 
 ## Notes
 
-- **4382** is clearly about Seattle: all 7 Seattle contexts activate at about 0.40, Tacoma at 0.26. It also fires about half as strongly on every "Washington", including Washington DC and The Washington Post. It reads as "Seattle / Washington State" plus the shared token, a small case of the token-level splitting described in the SAE literature.
+- **4382** is clearly about Seattle: all 7 Seattle contexts activate at about 0.40, Tacoma at 0.26. It also fires about half as strongly on every "Washington", including Washington DC and The Washington Post. It reads as "Seattle / Washington State" plus the shared token, a small case of the token-level splitting described in the SAE literature. A second training seed's Seattle latent doesn't fire on "Washington", so this overlap is specific to this run (RESULTS.md, seed stability).
 - **2286** responds about twice as strongly to "hurt" (0.33–0.49) as to "harm" and "wounded" (0.17–0.21), so it is partly a token feature.
 - **7352** is a formatting feature: it fires on the closing bracket of Wikipedia's `[ edit ]` heading marker, and more weakly on line breaks right after citation markers like `[30][31]`.
 

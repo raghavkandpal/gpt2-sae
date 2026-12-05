@@ -122,7 +122,7 @@ Mean activation on each word over 4,000 fresh contexts (`compare.py words`; 58 "
 | Flat 4382, "Seattle" | 0.39 | 0.15 | **0.20, on 100% of occurrences** |
 | Matryoshka 8578 (group 5), cosine 0.64 to flat 4382 | 0.35 | 0.11 | **0.00, on 3%** |
 
-The flat Seattle feature fires on every "Washington", Washington Post included. Matryoshka puts a broad Pacific Northwest feature in its first group and a Seattle feature in its last, and the Seattle feature no longer fires on "Washington". The broad parent takes "Washington" instead, so the ambiguity moved up the hierarchy rather than disappearing. One example on small counts, not an absorption metric.
+The flat Seattle feature fires on every "Washington", Washington Post included. Matryoshka puts a broad Pacific Northwest feature in its first group and a Seattle feature in its last, and the Seattle feature no longer fires on "Washington". The broad parent takes "Washington" instead, so the ambiguity moved up the hierarchy rather than disappearing. One example on small counts, not an absorption metric. **Corrected by the seed-1 run below:** a flat SAE from a different seed also has a Seattle latent that ignores "Washington", so the overlap in flat 4382 was one run's accident, not something only Matryoshka fixes.
 
 # Scaling with dictionary size (checkpoints/scale_*.pt)
 
@@ -185,3 +185,28 @@ Single operations at 12,288 latents:
 | 12,288 | 1.56 steps/s | 2.06 steps/s | 1.3x |
 
 The 12,288 run's training-batch NMSE at step 300 is unchanged (0.266 vs 0.263, same lr). The headline runs above used the old random-row loader.
+
+# Seed stability (checkpoints/seed1.pt)
+
+The flat 12,288-latent SAE retrained with seed 1 (different init and data order) and the new chunked loader. Training took 51 min vs 57.
+
+| Metric (held-out) | Seed 0, random-row loader | Seed 1, chunked loader |
+|---|---|---|
+| Variance explained, raw / paper-style | 0.865 / 0.867 | 0.862 / 0.864 |
+| CE spliced / increase | 3.576 / 0.120 | 3.576 / 0.120 |
+| Dead (1M window) | 0.016% | 0% |
+| Never fired on held-out | 7.2% | 7.1% |
+
+Seed and loader changed together, so the 0.003 difference in variance explained can't be pinned on either; CE is identical. The loader doesn't hurt quality in any way that matters.
+
+**Feature matching across seeds:**
+
+| Pair | Median best cosine | > 0.9 | > 0.7 | > 0.5 |
+|---|---|---|---|---|
+| Seed 0 vs seed 1 | 0.593 | 6.4% | 29.0% | 69.8% |
+| (for reference) flat vs Matryoshka | 0.493 | 1.5% | 12.9% | 48.4% |
+
+- None of the best matches share a latent index, so the earlier same-seed comparison's 0.71 median was mostly shared initialization; 0.59 is the real figure. 64% of latents are mutual nearest neighbours.
+- About 29% of features are reproduced closely (above 0.7) by an independent run; most of the dictionary is run-specific at this training budget.
+- Named features vary: the Wikipedia heading feature (7352) has a twin at 0.97 and the Pacific Northwest feature (8669) at 0.90, but "enough" (0.65), "hurt" (0.61), Seattle (0.55) and mobile devices (0.50) only have rough counterparts.
+- **Seattle in seed 1:** the closest latent (7664) fires on Seattle (0.25) and not on "Washington" (0.00, on 3%), and Seattle is spread over several latents (4500 "Pacific Northwest" 0.30, 12211 0.27, 7664 0.25). So the flat seed-0 SAE's Seattle/"Washington" overlap was specific to that run, and the Matryoshka comparison above (one seed each) can't attribute the clean Seattle latent to Matryoshka.
