@@ -60,7 +60,7 @@ Deviations from the paper are allowed for compute, but each one is listed in the
 4. One working steering demo.
 5. Hugging Face release: SAE weights (safetensors), config, training logs (loss, variance explained, dead features per step) and the feature-browser HTML, with a model card naming the paper and our deviations.
 6. Teardown in `TEARDOWN.md`: our metrics next to the paper's, what matched, what didn't and why (scale, data, compute), plus the 5 named features and the steering demo.
-7. Matryoshka TopK SAE (Bussmann et al. 2025, arXiv:2503.17547; notes in `docs/research/matryoshka.md`): same cache, d_sae and k. The loss is the sum of reconstruction MSEs over the nested prefixes {384, 1152, 2688, 5760, 12288}; AuxK is unchanged. Compare it against the flat TopK SAE on variance explained, dead features and CE. The first-letter absorption metric may be added, labelled suggestive only, since SAEBench doesn't recommend it below 1B parameters or 16k latents. Deviation: per-token TopK instead of the paper's BatchTopK.
+7. Matryoshka TopK SAE (Bussmann et al. 2025, arXiv:2503.17547; notes in `docs/research/matryoshka.md`): same cache, d_sae and k. The loss is the mean (the official trainer's equal 1/n weights; the paper's Eq. 5 sums) of reconstruction MSEs over the nested prefixes {384, 1152, 2688, 5760, 12288}; AuxK is unchanged. Compare it against the flat TopK SAE on variance explained, dead features and CE. The first-letter absorption metric may be added, labelled suggestive only, since SAEBench doesn't recommend it below 1B parameters or 16k latents. Deviation: per-token TopK instead of the paper's BatchTopK.
 
 ## Out of scope for v1
 

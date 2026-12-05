@@ -237,7 +237,7 @@ def main():
         mse_scale = 1 / ((xn - xn.mean(0)) ** 2).mean().item()  # fixed at start, as in the paper
         opt = torch.optim.Adam(sae.parameters(), lr=a.lr, betas=(0.9, 0.999), eps=6.25e-10)
         steps = a.steps or a.epochs * (len(train_idx) // a.batch)
-        log_path = out.parent / "train_log.jsonl"
+        log_path = out.with_suffix(".jsonl")  # one log per checkpoint, so runs never overwrite each other
         log_path.write_text("")
         print(f"device={device} rows={len(train_idx)} steps={steps} mse_scale={mse_scale:.1f}")
         t0, step = time.time(), 0
