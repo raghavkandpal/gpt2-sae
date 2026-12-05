@@ -1,0 +1,11 @@
+# Cached activations (~15 GB) and checkpoints
+data/
+checkpoints/
+.venv/
+.hf/
+__pycache__/
+*.pyc
+.DS_Store
+.claude/settings.local.json
+.pytest_cache/
+.ruff_cache/

@@ -1,0 +1,20 @@
+[project]
+name = "gpt2-sae"
+version = "0.1.0"
+description = "Sparse autoencoder on GPT-2 small, trained locally on Apple Silicon"
+requires-python = ">=3.12"
+dependencies = [
+    "datasets",
+    "numpy",
+    "torch",
+    "transformers",
+]
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
